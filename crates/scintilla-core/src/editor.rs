@@ -7,11 +7,12 @@
 
 use crate::document::{Document, EolMode, Error as DocError};
 use crate::messages::Message;
-use crate::notification::Modification;
+use crate::notification::{Modification, modification_flags};
 use crate::search::{
     compile_regex, default_word_chars, expand_replacement, find_backward, find_forward,
     find_option, is_word_byte, owned_captures,
 };
+use crate::selection::Selection;
 
 /// Upstream code page for UTF-8 documents (`SC_CP_UTF8`).
 pub const CP_UTF8: u32 = 65001;
@@ -47,8 +48,8 @@ impl<'a> MessageIO<'a> {
 #[derive(Debug)]
 pub struct Editor {
     doc: Document,
-    caret: usize,
-    anchor: usize,
+    /// All selections; `sel` marks the main range (upstream `Selection`).
+    sel: Selection,
     target_start: usize,
     target_end: usize,
     search_flags: u32,
@@ -56,6 +57,20 @@ pub struct Editor {
     word_chars_override: Option<[bool; 256]>,
     /// Capture groups of the last successful regex `SearchInTarget`.
     last_captures: Option<Vec<Option<Vec<u8>>>>,
+    /// `SCI_SETMULTIPLESELECTION` flag.
+    multiple_selection: bool,
+    /// `SCI_SETADDITIONALSELECTIONTYPING` flag.
+    additional_selection_typing: bool,
+    /// `SCI_SETMULTIPASTE` value (`MultiPaste`).
+    multi_paste: i32,
+    /// `SCI_SETVIRTUALSPACEOPTIONS` value (stored; virtual space positions
+    /// are always zero in this engine).
+    virtual_space_options: i32,
+    /// `SCI_SETRECTANGULARSELECTIONMODIFIER` value.
+    rectangular_selection_modifier: i32,
+    /// True when the current dispatch already repositioned the main range
+    /// (the tail edit shift then leaves it alone).
+    main_repositioned: bool,
     /// Notifications drained from the document, awaiting the host.
     notifications: Vec<Modification>,
 }
@@ -70,14 +85,19 @@ impl Editor {
     pub fn new() -> Self {
         Self {
             doc: Document::new(),
-            caret: 0,
-            anchor: 0,
+            sel: Selection::new(),
             target_start: 0,
             target_end: 0,
             search_flags: 0,
             tab_width: 8,
             word_chars_override: None,
             last_captures: None,
+            multiple_selection: false,
+            additional_selection_typing: false,
+            multi_paste: 0,
+            virtual_space_options: 0,
+            rectangular_selection_modifier: 0,
+            main_repositioned: false,
             notifications: Vec::new(),
         }
     }
@@ -102,19 +122,19 @@ impl Editor {
     }
 
     pub fn current_position(&self) -> usize {
-        self.caret
+        self.sel.caret()
     }
 
     pub fn anchor(&self) -> usize {
-        self.anchor
+        self.sel.anchor()
     }
 
     pub fn selection_start(&self) -> usize {
-        self.anchor.min(self.caret)
+        self.sel.anchor().min(self.sel.caret())
     }
 
     pub fn selection_end(&self) -> usize {
-        self.anchor.max(self.caret)
+        self.sel.anchor().max(self.sel.caret())
     }
 
     pub fn selected_bytes(&self) -> Vec<u8> {
@@ -131,8 +151,22 @@ impl Editor {
     }
 
     fn set_sel_raw(&mut self, anchor: usize, caret: usize) {
-        self.anchor = anchor.min(self.doc.len());
-        self.caret = caret.min(self.doc.len());
+        self.main_repositioned = true;
+        let len = self.doc.len();
+        self.sel.set_main_positions(anchor.min(len), caret.min(len));
+    }
+
+    /// Repositions the main range's caret, marking it as manually placed for
+    /// the tail edit shift.
+    fn set_caret_main(&mut self, caret: usize) {
+        self.main_repositioned = true;
+        self.sel.set_caret(caret);
+    }
+
+    /// Repositions the main range's anchor, marking it as manually placed.
+    fn set_anchor_main(&mut self, anchor: usize) {
+        self.main_repositioned = true;
+        self.sel.set_anchor(anchor);
     }
 
     fn word_chars(&self) -> [bool; 256] {
@@ -168,7 +202,7 @@ impl Editor {
     /// Moves the caret for a movement message: the caret moves, the anchor
     /// follows (upstream collapses to `SelectionRange(spCaret)`).
     fn move_caret_by_command(&mut self, command: NavCommand) {
-        let caret = self.caret;
+        let caret = self.sel.caret();
         let new_caret = self.navigation_position(command, caret);
         self.set_sel_raw(new_caret, new_caret);
     }
@@ -185,8 +219,9 @@ impl Editor {
             s..e,
             std::str::from_utf8(bytes).map_err(|_| DocError::InvalidUtf8)?,
         )?;
-        self.caret = s + bytes.len();
-        self.anchor = self.caret;
+        let caret = s + bytes.len();
+        self.set_caret_main(caret);
+        self.set_anchor_main(caret);
         Ok(())
     }
 
@@ -194,7 +229,7 @@ impl Editor {
     /// (`SCI_INSERTTEXT`). The caret does not move.
     pub fn insert_at(&mut self, pos: isize, bytes: &[u8]) -> Result<(), DocError> {
         let pos = if pos < 0 {
-            self.caret
+            self.sel.caret()
         } else {
             self.clamp_pos(pos)
         };
@@ -231,8 +266,34 @@ impl Editor {
         lparam: isize,
         io: &mut MessageIO<'_>,
     ) -> isize {
+        self.main_repositioned = false;
         let result = self.send_inner(message, wparam, lparam, io);
-        self.notifications.extend(self.doc.drain_modifications());
+        // Upstream `NotifyModified`: document edits move every selection
+        // range by the `MoveForInsertDelete` rule. When the dispatched
+        // command already placed the main range itself (as `SCI_REPLACESEL`
+        // does), the main range keeps that position and only the additional
+        // ranges follow the edit.
+        let events = self.doc.drain_modifications();
+        let mut edits = false;
+        for event in &events {
+            let insertion = event.modification_type & modification_flags::INSERT_TEXT != 0;
+            let deletion = event.modification_type & modification_flags::DELETE_TEXT != 0;
+            if insertion || deletion {
+                edits = true;
+                if self.main_repositioned {
+                    self.sel
+                        .move_positions_excluding_main(insertion, event.position, event.length);
+                } else {
+                    self.sel
+                        .move_positions(insertion, event.position, event.length);
+                }
+            }
+        }
+        if edits {
+            self.sel.clamp_to(self.doc.len());
+            self.sel.remove_duplicates();
+        }
+        self.notifications.extend(events);
         result
     }
 
@@ -309,11 +370,11 @@ impl Editor {
             GetLineCount => self.doc.line_count() as isize,
             LineLength => self.doc.line_length(wparam).unwrap_or(0) as isize,
             GetCurLine => {
-                let line = self.doc.line_from_position(self.caret);
+                let line = self.doc.line_from_position(self.sel.caret());
                 match self.doc.line_bytes(line) {
                     Ok(bytes) => {
                         io.write_output(&bytes);
-                        (self.caret - self.doc.line_start(line).unwrap_or(0)) as isize
+                        (self.sel.caret() - self.doc.line_start(line).unwrap_or(0)) as isize
                     }
                     Err(_) => 0,
                 }
@@ -327,8 +388,8 @@ impl Editor {
             }
             ClearAll => {
                 self.doc.clear_all();
-                self.caret = 0;
-                self.anchor = 0;
+                self.set_caret_main(0);
+                self.set_anchor_main(0);
                 0
             }
             ClearDocumentStyle => {
@@ -337,14 +398,14 @@ impl Editor {
             }
 
             // ---- Positions and selection -----------------------------
-            GetCurrentPos => self.caret as isize,
+            GetCurrentPos => self.sel.caret() as isize,
             SetCurrentPos => {
-                self.caret = self.clamp_pos(wparam as isize);
+                self.set_caret_main(self.clamp_pos(wparam as isize));
                 0
             }
-            GetAnchor => self.anchor as isize,
+            GetAnchor => self.sel.anchor() as isize,
             SetAnchor => {
-                self.anchor = self.clamp_pos(wparam as isize);
+                self.set_anchor_main(self.clamp_pos(wparam as isize));
                 0
             }
             GotoPos => {
@@ -368,18 +429,18 @@ impl Editor {
             }
             SetSelectionStart => {
                 let start = self.clamp_pos(wparam as isize);
-                self.anchor = start;
-                if self.caret < start {
-                    self.caret = start;
+                self.set_anchor_main(start);
+                if self.sel.caret() < start {
+                    self.set_caret_main(start);
                 }
                 0
             }
             GetSelectionStart => self.selection_start() as isize,
             SetSelectionEnd => {
                 let end = self.clamp_pos(lparam.max(0));
-                self.caret = end;
-                if self.anchor > end {
-                    self.anchor = end;
+                self.set_caret_main(end);
+                if self.sel.anchor() > end {
+                    self.set_anchor_main(end);
                 }
                 0
             }
@@ -495,12 +556,12 @@ impl Editor {
             }
             GetSearchFlags => self.search_flags as isize,
             SetTargetStart => {
-                self.target_start = self.clamp_pos(lparam.max(0));
+                self.target_start = self.clamp_pos(wparam as isize);
                 0
             }
             GetTargetStart => self.target_start as isize,
             SetTargetEnd => {
-                self.target_end = self.clamp_pos(lparam.max(0));
+                self.target_end = self.clamp_pos(wparam as isize);
                 0
             }
             GetTargetEnd => self.target_end as isize,
@@ -587,14 +648,14 @@ impl Editor {
                 let pattern = nul_terminated_input(io);
                 let word_chars = self.word_chars();
                 // Borrow the document bytes contiguously instead of copying.
-                let hay = self.doc.bytes_from(self.caret);
+                let hay = self.doc.bytes_from(self.sel.caret());
                 let m = find_forward(hay, 0, pattern, wparam as u32, &word_chars)
                     .ok()
                     .flatten();
                 match m {
                     Some(m) => {
-                        let start_abs = self.caret + m.start;
-                        let end_abs = self.caret + m.end;
+                        let start_abs = self.sel.caret() + m.start;
+                        let end_abs = self.sel.caret() + m.end;
                         self.set_sel_raw(start_abs, end_abs);
                         start_abs as isize
                     }
@@ -604,7 +665,7 @@ impl Editor {
             SearchPrev => {
                 let pattern = nul_terminated_input(io);
                 let word_chars = self.word_chars();
-                let hay = self.doc.bytes_to(self.caret);
+                let hay = self.doc.bytes_to(self.sel.caret());
                 let m = find_backward(hay, hay.len(), pattern, wparam as u32, &word_chars)
                     .ok()
                     .flatten();
@@ -667,21 +728,21 @@ impl Editor {
 
             // ---- Word and line deletion -------------------------------
             DelWordLeft => {
-                let caret = self.caret;
+                let caret = self.sel.caret();
                 let start = self.navigation_position(NavCommand::WordLeft, caret);
                 let _ = self.doc.delete_range(start..caret);
                 self.set_sel_raw(start, start);
                 0
             }
             DelWordRight => {
-                let caret = self.caret;
+                let caret = self.sel.caret();
                 let end = self.navigation_position(NavCommand::WordRight, caret);
                 let _ = self.doc.delete_range(caret..end);
                 self.set_sel_raw(caret, caret);
                 0
             }
             DelLineLeft => {
-                let caret = self.caret;
+                let caret = self.sel.caret();
                 let line = self.doc.line_from_position(caret);
                 let start = self.doc.position_from_line(line);
                 let _ = self.doc.delete_range(start..caret);
@@ -689,7 +750,7 @@ impl Editor {
                 0
             }
             DelLineRight => {
-                let caret = self.caret;
+                let caret = self.sel.caret();
                 let line = self.doc.line_from_position(caret);
                 let end = self.doc.line_end_position(line).unwrap_or(caret);
                 let _ = self.doc.delete_range(caret..end);
@@ -699,7 +760,7 @@ impl Editor {
 
             // ---- Line commands ----------------------------------------
             LineDelete => {
-                let line = self.doc.line_from_position(self.caret);
+                let line = self.doc.line_from_position(self.sel.caret());
                 let start = self.doc.line_start(line).unwrap_or(0);
                 let next_start = if line + 1 < self.doc.line_count() {
                     self.doc.line_start(line + 1).unwrap_or(self.doc.len())
@@ -711,7 +772,7 @@ impl Editor {
                 0
             }
             LineTranspose => {
-                let line = self.doc.line_from_position(self.caret);
+                let line = self.doc.line_from_position(self.sel.caret());
                 if line > 0 {
                     let start_previous = self.doc.line_start(line - 1).unwrap_or(0);
                     let previous = self
@@ -750,7 +811,7 @@ impl Editor {
                 0
             }
             LineDuplicate => {
-                let line = self.doc.line_from_position(self.caret);
+                let line = self.doc.line_from_position(self.sel.caret());
                 let start = self.doc.line_start(line).unwrap_or(0);
                 let end = self.doc.line_end_position(line).unwrap_or(start);
                 let text = self.doc.slice_copy(start..end).unwrap_or_default();
@@ -959,10 +1020,10 @@ impl Editor {
 
             // ---- Target and positions ---------------------------------
             TargetFromSelection => {
-                let (start, end) = if self.anchor <= self.caret {
-                    (self.anchor, self.caret)
+                let (start, end) = if self.sel.anchor() <= self.sel.caret() {
+                    (self.sel.anchor(), self.sel.caret())
                 } else {
-                    (self.caret, self.anchor)
+                    (self.sel.caret(), self.sel.anchor())
                 };
                 self.target_start = start;
                 self.target_end = end;
@@ -1029,6 +1090,90 @@ impl Editor {
                 0
             }
             AnnotationGetVisible => self.doc.annotation_visible() as isize,
+
+            // ---- Multiple selections ----------------------------------
+            GetSelections => self.sel.count() as isize,
+            ClearSelections => {
+                self.sel.clear();
+                0
+            }
+            // Upstream `AddSelection(SelectionRange(caret=wParam, anchor=lParam))`.
+            AddSelection => {
+                let caret = self.clamp_pos(wparam as isize);
+                let anchor = self.clamp_pos(lparam);
+                self.sel.add_selection(anchor, caret);
+                0
+            }
+            SetMainSelection => {
+                self.sel.set_main(wparam);
+                0
+            }
+            GetMainSelection => self.sel.main() as isize,
+            SetSelectionNCaret => {
+                if wparam < self.sel.count() {
+                    self.sel.set_range_caret(wparam, self.clamp_pos(lparam));
+                }
+                0
+            }
+            GetSelectionNCaret => self.sel.range(wparam).map_or(0, |r| r.caret) as isize,
+            SetSelectionNAnchor => {
+                if wparam < self.sel.count() {
+                    self.sel.set_range_anchor(wparam, self.clamp_pos(lparam));
+                }
+                0
+            }
+            GetSelectionNAnchor => self.sel.range(wparam).map_or(0, |r| r.anchor) as isize,
+            SetSelectionNStart => {
+                if wparam < self.sel.count() {
+                    self.sel.range_start_set(wparam, self.clamp_pos(lparam));
+                }
+                0
+            }
+            GetSelectionNStart => self.sel.range(wparam).map_or(0, |r| r.start()) as isize,
+            SetSelectionNEnd => {
+                if wparam < self.sel.count() {
+                    self.sel.range_end_set(wparam, self.clamp_pos(lparam));
+                }
+                0
+            }
+            GetSelectionNEnd => self.sel.range(wparam).map_or(0, |r| r.end()) as isize,
+            // Virtual space is not modelled; positions are always zero.
+            GetSelectionNCaretVirtualSpace | GetSelectionNAnchorVirtualSpace => 0,
+            SetSelectionNCaretVirtualSpace | SetSelectionNAnchorVirtualSpace => 0,
+            GetSelectionEmpty => self.sel.is_empty() as isize,
+            RotateSelection => {
+                self.sel.rotate_main();
+                0
+            }
+            SwapMainAnchorCaret => {
+                self.sel.swap_main_anchor_caret();
+                0
+            }
+            SetMultipleSelection => {
+                self.multiple_selection = wparam != 0;
+                0
+            }
+            GetMultipleSelection => self.multiple_selection as isize,
+            SetAdditionalSelectionTyping => {
+                self.additional_selection_typing = wparam != 0;
+                0
+            }
+            GetAdditionalSelectionTyping => self.additional_selection_typing as isize,
+            SetMultiPaste => {
+                self.multi_paste = wparam as i32;
+                0
+            }
+            GetMultiPaste => self.multi_paste as isize,
+            SetVirtualSpaceOptions => {
+                self.virtual_space_options = wparam as i32;
+                0
+            }
+            GetVirtualSpaceOptions => self.virtual_space_options as isize,
+            SetRectangularSelectionModifier => {
+                self.rectangular_selection_modifier = wparam as i32;
+                0
+            }
+            GetRectangularSelectionModifier => self.rectangular_selection_modifier as isize,
         }
     }
 }

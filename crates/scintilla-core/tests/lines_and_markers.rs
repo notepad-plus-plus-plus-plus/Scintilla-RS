@@ -325,7 +325,7 @@ fn lines_joins_target_range() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"alpha\nbeta\ngamma\0");
     send(&mut ed, 2190, 0, 0); // SetTargetStart
-    send(&mut ed, 2192, 0, 17); // SetTargetEnd
+    send(&mut ed, 2192, 17, 0); // SetTargetEnd
     send(&mut ed, 2288, 0, 0); // LinesJoin
     assert_eq!(text_of(&mut ed), "alpha beta gamma");
 }
@@ -334,8 +334,8 @@ fn lines_joins_target_range() {
 fn target_whole_document() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"some text\0");
-    send(&mut ed, 2190, 0, 3);
-    send(&mut ed, 2192, 0, 3);
+    send(&mut ed, 2190, 3, 0);
+    send(&mut ed, 2192, 3, 0);
     send(&mut ed, 2690, 0, 0); // TargetWholeDocument
     assert_eq!(send(&mut ed, 2191, 0, 0), 0);
     assert_eq!(send(&mut ed, 2193, 0, 0), 9);

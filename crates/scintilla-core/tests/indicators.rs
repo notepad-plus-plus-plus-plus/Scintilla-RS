@@ -69,7 +69,7 @@ fn indicator_values_follow_edits() {
     assert_eq!(send(&mut ed, 2509, 0, 5), 7, "run end moved");
     // Delete two bytes at the start: the run shifts back.
     send(&mut ed, 2190, 0, 0); // SetTargetStart 0
-    send(&mut ed, 2192, 0, 2); // SetTargetEnd 2
+    send(&mut ed, 2192, 2, 0); // SetTargetEnd 2
     send_text(&mut ed, 2194, 0, 0, b"\0"); // ReplaceTarget with nothing
     assert_eq!(send(&mut ed, 2507, 0, 0), 1, "run now starts at 0");
     assert_eq!(send(&mut ed, 2508, 0, 0), 0);
@@ -86,7 +86,7 @@ fn deletion_takes_value_from_the_runs_end() {
     send(&mut ed, 2504, 8, 3); // "ccc"
     // Delete "aaa " (0..4) through the target.
     send(&mut ed, 2190, 0, 0); // SetTargetStart 0
-    send(&mut ed, 2192, 0, 4); // SetTargetEnd 4
+    send(&mut ed, 2192, 4, 0); // SetTargetEnd 4
     send_text(&mut ed, 2194, 0, 0, b"\0"); // ReplaceTarget with nothing
     assert_eq!(send(&mut ed, 2507, 0, 0), 1, "bbb run now starts at 0");
     assert_eq!(send(&mut ed, 2508, 0, 0), 0);
@@ -134,7 +134,7 @@ fn target_from_selection_and_get_tag() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"key: value\0");
     send(&mut ed, 2190, 0, 0); // SetTargetStart 0
-    send(&mut ed, 2192, 0, 10); // SetTargetEnd 10
+    send(&mut ed, 2192, 10, 0); // SetTargetEnd 10
     send(&mut ed, 2198, 0x200000, 0); // SetSearchFlags: REG_EXP
     let pattern = b"(\\w+): (\\w+)";
     let found = send_text(&mut ed, 2197, pattern.len(), 0, pattern); // SearchInTarget

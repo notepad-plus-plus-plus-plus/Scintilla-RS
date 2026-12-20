@@ -222,8 +222,8 @@ fn target_and_search_in_target_messages() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"alpha beta gamma\0");
     // Target the middle region.
-    send(&mut ed, 2190, 0, 6); // SetTargetStart
-    send(&mut ed, 2192, 0, 16); // SetTargetEnd
+    send(&mut ed, 2190, 6, 0); // SetTargetStart
+    send(&mut ed, 2192, 16, 0); // SetTargetEnd
     assert_eq!(send(&mut ed, 2191, 0, 0), 6);
     assert_eq!(send(&mut ed, 2193, 0, 0), 16);
     // Literal SearchInTarget.
@@ -233,8 +233,8 @@ fn target_and_search_in_target_messages() {
     // SearchInTarget with no match returns -1.
     assert_eq!(send_text(&mut ed, 2197, 2, 0, b"zzz"), -1);
     // ReplaceTarget replaces the target range.
-    send(&mut ed, 2190, 0, 6);
-    send(&mut ed, 2192, 0, 10);
+    send(&mut ed, 2190, 6, 0);
+    send(&mut ed, 2192, 10, 0);
     assert_eq!(
         send_text(&mut ed, 2194, 4, 0, b"BETA"),
         4,
@@ -255,7 +255,7 @@ fn regex_replace_target_re_expands_groups() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"user@host other@place\0");
     send(&mut ed, 2190, 0, 0);
-    send(&mut ed, 2192, 0, 9);
+    send(&mut ed, 2192, 9, 0);
     send(&mut ed, 2198, find_option::REG_EXP as usize, 0); // SetSearchFlags
     assert_eq!(send(&mut ed, 2199, 0, 0), find_option::REG_EXP as isize);
     assert_eq!(
@@ -276,7 +276,7 @@ fn regex_replace_target_re_expands_groups() {
     let mut ed2 = Editor::new();
     send_text(&mut ed2, 2181, 0, 0, b"text\0");
     send(&mut ed2, 2190, 0, 0);
-    send(&mut ed2, 2192, 0, 4);
+    send(&mut ed2, 2192, 4, 0);
     assert_eq!(send_text(&mut ed2, 2195, usize::MAX, 0, b"x\0"), 0);
 }
 

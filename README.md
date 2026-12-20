@@ -80,6 +80,18 @@ bundled with Notepad++):
   storage (`SCI_ANNOTATIONSETVISIBLE` / `GETVISIBLE`), annotations shifting
   with line edits and dropping with their line (upstream `LineAnnotation`
   semantics, `IndividualStyles = 0x100`).
+- Multiple selections: a `Selection` of one or more ranges with a main one
+  (upstream `Selection` semantics — `AddSelection` trims overlaps and makes
+  the added range main, `SetSelection` collapses, `RotateSelection`,
+  `SwapMainAnchorCaret`, `RemoveDuplicates` of empty ranges). The
+  `SCI_*SELECTION*` family is dispatched (`GETSELECTIONS`, `ADDSELECTION`,
+  `CLEARSELECTIONS`, `SET/GETMAINSELECTION`, `SET/GETSELECTIONN*`,
+  `GETSELECTIONEMPTY`), plus the mode flags `SCI_SETMULTIPLESELECTION`,
+  `SCI_SETADDITIONALSELECTIONTYPING`, `SCI_SETMULTIPASTE`,
+  `SCI_SETVIRTUALSPACEOPTIONS`, `SCI_SETRECTANGULARSELECTIONMODIFIER`.
+  Document edits move additional ranges by the upstream
+  `MoveForInsertDelete` rule (start side moves at the insertion point,
+  deletions clamp inside the span). Virtual space positions are always zero.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -103,8 +115,10 @@ bundled with Notepad++):
   verified.
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
-multiple selections and carets, rectangular selection, indicator hover
-styles and stroke widths, annotation rendering (storage is engine-side),
+typing with multiple selections and rectangular selection geometry
+(the ranges shift with edits but commands operate on the main range),
+virtual space, indicator hover styles and stroke widths, annotation
+rendering (storage is engine-side),
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
 to Lexilla-RS), change history, overtype, virtual space, DBCS encodings, and
 the majority of the ~800 upstream messages.

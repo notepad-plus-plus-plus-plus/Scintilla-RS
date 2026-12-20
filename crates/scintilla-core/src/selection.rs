@@ -1,0 +1,401 @@
+//! Multiple selections (upstream `Selection.cxx` / `Selection.h`).
+//!
+//! A [`Selection`] holds one or more [`SelectionRange`]s with one marked as
+//! the main range. Ranges store raw caret/anchor positions; virtual space is
+//! not modelled (always zero). Edits move every range with the upstream
+//! `MoveForInsertDelete` rule: the start side of a range moves with an
+//! insertion at its own position (preserving the selected length), and a
+//! deletion clamps positions that fall inside the deleted span.
+
+/// One selection: an anchor and a caret (upstream `SelectionRange`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectionRange {
+    pub anchor: usize,
+    pub caret: usize,
+}
+
+impl SelectionRange {
+    pub fn new(anchor: usize, caret: usize) -> Self {
+        Self { anchor, caret }
+    }
+
+    /// The lower of anchor and caret.
+    pub fn start(&self) -> usize {
+        self.anchor.min(self.caret)
+    }
+
+    /// The higher of anchor and caret.
+    pub fn end(&self) -> usize {
+        self.anchor.max(self.caret)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.caret
+    }
+
+    pub fn reset(&mut self) {
+        self.anchor = 0;
+        self.caret = 0;
+    }
+
+    /// Upstream `MoveForInsertDelete`: the start side moves at the insertion
+    /// point, the end side does not; a position inside a deletion clamps to
+    /// the deletion start.
+    pub fn move_for_insert_delete(&mut self, insertion: bool, start_change: usize, length: usize) {
+        let (start_side, end_side) = if self.caret < self.anchor {
+            (&mut self.caret, &mut self.anchor)
+        } else {
+            (&mut self.anchor, &mut self.caret)
+        };
+        move_position(start_side, insertion, start_change, length, true);
+        move_position(end_side, insertion, start_change, length, false);
+    }
+}
+
+/// Upstream `SelectionPosition::MoveForInsertDelete`.
+fn move_position(
+    position: &mut usize,
+    insertion: bool,
+    start_change: usize,
+    length: usize,
+    is_start: bool,
+) {
+    if insertion {
+        if *position > start_change || (is_start && *position == start_change) {
+            *position += length;
+        }
+    } else if *position > start_change {
+        if *position < start_change + length {
+            *position = start_change;
+        } else {
+            *position -= length;
+        }
+    }
+}
+
+/// All selections with the main one marked (upstream `Selection`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    ranges: Vec<SelectionRange>,
+    main: usize,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Self {
+            ranges: vec![SelectionRange::new(0, 0)],
+            main: 0,
+        }
+    }
+}
+
+impl Selection {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn count(&self) -> usize {
+        self.ranges.len()
+    }
+
+    pub fn main(&self) -> usize {
+        self.main
+    }
+
+    /// Marks range `r` as main; ignored when out of bounds.
+    pub fn set_main(&mut self, r: usize) {
+        if r < self.ranges.len() {
+            self.main = r;
+        }
+    }
+
+    pub fn range(&self, r: usize) -> Option<SelectionRange> {
+        self.ranges.get(r).copied()
+    }
+
+    pub fn set_range_caret(&mut self, r: usize, caret: usize) {
+        if let Some(range) = self.ranges.get_mut(r) {
+            range.caret = caret;
+        }
+    }
+
+    pub fn set_range_anchor(&mut self, r: usize, anchor: usize) {
+        if let Some(range) = self.ranges.get_mut(r) {
+            range.anchor = anchor;
+        }
+    }
+
+    pub fn range_main(&self) -> SelectionRange {
+        self.ranges[self.main]
+    }
+
+    pub fn caret(&self) -> usize {
+        self.ranges[self.main].caret
+    }
+
+    pub fn anchor(&self) -> usize {
+        self.ranges[self.main].anchor
+    }
+
+    /// Moves the main range's caret without touching other ranges.
+    pub fn set_caret(&mut self, caret: usize) {
+        self.ranges[self.main].caret = caret;
+    }
+
+    pub fn set_anchor(&mut self, anchor: usize) {
+        self.ranges[self.main].anchor = anchor;
+    }
+
+    /// Moves both ends of the main range without touching other ranges
+    /// (the shape used by position-setting messages like `SCI_SETCURRENTPOS`).
+    pub fn set_main_positions(&mut self, anchor: usize, caret: usize) {
+        let range = &mut self.ranges[self.main];
+        range.anchor = anchor;
+        range.caret = caret;
+    }
+
+    /// Collapses to a single range and makes it main (upstream
+    /// `SetSelection`).
+    pub fn set_selection(&mut self, anchor: usize, caret: usize) {
+        self.ranges.truncate(1);
+        self.ranges[0] = SelectionRange::new(anchor, caret);
+        self.main = 0;
+    }
+
+    /// Collapses to a single empty range at 0 (upstream `Clear`).
+    pub fn clear(&mut self) {
+        self.set_selection(0, 0);
+    }
+
+    /// Adds a selection and makes it main (upstream `AddSelection`), trimming
+    /// it so it does not overlap an existing range.
+    pub fn add_selection(&mut self, anchor: usize, caret: usize) {
+        let mut range = SelectionRange::new(anchor, caret);
+        self.trim_selection(&mut range);
+        self.ranges.push(range);
+        self.main = self.ranges.len() - 1;
+    }
+
+    /// Upstream `TrimSelection`: a new range overlapping an existing one is
+    /// trimmed to the adjacent edge.
+    fn trim_selection(&self, range: &mut SelectionRange) {
+        for (i, other) in self.ranges.iter().enumerate() {
+            if i == self.main || range.start() >= other.end() || other.start() >= range.end() {
+                continue;
+            }
+            if range.start() < other.start() {
+                // Keep the head, cut the tail at the other range's start.
+                if range.anchor > range.caret {
+                    range.anchor = other.start();
+                } else {
+                    range.caret = other.start();
+                }
+            } else {
+                // Keep the tail, cut the head at the other range's end.
+                if range.anchor < range.caret {
+                    range.anchor = other.end();
+                } else {
+                    range.caret = other.end();
+                }
+            }
+        }
+    }
+
+    /// Upstream `RotateMain`: the next range becomes main.
+    pub fn rotate_main(&mut self) {
+        self.main = (self.main + 1) % self.ranges.len();
+    }
+
+    /// Upstream `SwapMainAnchorCaret`.
+    pub fn swap_main_anchor_caret(&mut self) {
+        let main = &mut self.ranges[self.main];
+        std::mem::swap(&mut main.anchor, &mut main.caret);
+    }
+
+    /// True when there is a single empty range (upstream `Empty`).
+    pub fn is_empty(&self) -> bool {
+        self.ranges.len() == 1 && self.ranges[0].is_empty()
+    }
+
+    /// Sets the start (lower) side of range `r` (upstream `StartSet`).
+    pub fn range_start_set(&mut self, r: usize, pos: usize) {
+        if let Some(range) = self.ranges.get_mut(r) {
+            if range.anchor < range.caret {
+                range.anchor = pos;
+            } else {
+                range.caret = pos;
+            }
+        }
+    }
+
+    /// Sets the end (higher) side of range `r` (upstream `EndSet`).
+    pub fn range_end_set(&mut self, r: usize, pos: usize) {
+        if let Some(range) = self.ranges.get_mut(r) {
+            if range.anchor < range.caret {
+                range.caret = pos;
+            } else {
+                range.anchor = pos;
+            }
+        }
+    }
+
+    /// Moves every range for a document edit (upstream `MovePositions`).
+    pub fn move_positions(&mut self, insertion: bool, start_change: usize, length: usize) {
+        for range in &mut self.ranges {
+            range.move_for_insert_delete(insertion, start_change, length);
+        }
+    }
+
+    /// Moves every range except the main one for a document edit: used when
+    /// the dispatched command already placed the main range itself.
+    pub fn move_positions_excluding_main(
+        &mut self,
+        insertion: bool,
+        start_change: usize,
+        length: usize,
+    ) {
+        for (i, range) in self.ranges.iter_mut().enumerate() {
+            if i != self.main {
+                range.move_for_insert_delete(insertion, start_change, length);
+            }
+        }
+    }
+
+    /// Clamps every position to `length` after a shrinking edit.
+    pub fn clamp_to(&mut self, length: usize) {
+        for range in &mut self.ranges {
+            range.anchor = range.anchor.min(length);
+            range.caret = range.caret.min(length);
+        }
+    }
+
+    /// Upstream `RemoveDuplicates`: later duplicates of an empty range are
+    /// dropped, keeping the main index valid.
+    pub fn remove_duplicates(&mut self) {
+        let mut i = 0;
+        while i < self.ranges.len() {
+            if !self.ranges[i].is_empty() {
+                i += 1;
+                continue;
+            }
+            let mut j = i + 1;
+            while j < self.ranges.len() {
+                if self.ranges[i] == self.ranges[j] {
+                    self.ranges.remove(j);
+                    if self.main >= j && self.main > 0 {
+                        self.main -= 1;
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_single_empty_range() {
+        let sel = Selection::new();
+        assert_eq!(sel.count(), 1);
+        assert_eq!(sel.main(), 0);
+        assert_eq!(sel.caret(), 0);
+        assert_eq!(sel.anchor(), 0);
+    }
+
+    #[test]
+    fn add_selection_makes_new_range_main() {
+        let mut sel = Selection::new();
+        sel.add_selection(0, 4);
+        assert_eq!(sel.count(), 2);
+        assert_eq!(sel.main(), 1);
+        assert_eq!(sel.range_main(), SelectionRange::new(0, 4));
+        sel.add_selection(8, 12);
+        assert_eq!(sel.count(), 3);
+        assert_eq!(sel.main(), 2);
+        sel.set_main(0);
+        assert_eq!(sel.caret(), 0);
+    }
+
+    #[test]
+    fn set_selection_collapses() {
+        let mut sel = Selection::new();
+        sel.add_selection(0, 4);
+        sel.add_selection(8, 12);
+        sel.set_selection(3, 5);
+        assert_eq!(sel.count(), 1);
+        assert_eq!(sel.range_main(), SelectionRange::new(3, 5));
+        sel.clear();
+        assert_eq!(sel.range_main(), SelectionRange::new(0, 0));
+    }
+
+    #[test]
+    fn insert_preserves_selected_length() {
+        let mut sel = Selection::new();
+        sel.set_selection(0, 2);
+        sel.add_selection(6, 10);
+        sel.set_main(0);
+        // Insert 3 bytes at 6: the second range shifts and keeps its length.
+        sel.move_positions(true, 6, 3);
+        assert_eq!(sel.range(0), Some(SelectionRange::new(0, 2)));
+        assert_eq!(sel.range(1), Some(SelectionRange::new(9, 13)));
+        // Insert exactly at a range's start: the start side moves.
+        let mut sel2 = Selection::new();
+        sel2.set_selection(4, 8);
+        sel2.move_positions(true, 4, 2);
+        assert_eq!(sel2.range_main(), SelectionRange::new(6, 10));
+    }
+
+    #[test]
+    fn delete_clamps_positions_inside_the_span() {
+        let mut sel = Selection::new();
+        sel.set_selection(0, 2);
+        sel.add_selection(4, 10);
+        sel.set_main(1);
+        // Delete [5, 9): positions inside clamp to 5, later ones shift back.
+        sel.move_positions(false, 5, 4);
+        assert_eq!(sel.range(0), Some(SelectionRange::new(0, 2)));
+        assert_eq!(sel.range(1), Some(SelectionRange::new(4, 6)));
+        // Delete [0, 20) entirely: everything clamps to 0.
+        sel.move_positions(false, 0, 20);
+        sel.clamp_to(0);
+        assert_eq!(sel.range(1), Some(SelectionRange::new(0, 0)));
+    }
+
+    #[test]
+    fn duplicates_of_empty_ranges_are_removed() {
+        let mut sel = Selection::new();
+        sel.add_selection(4, 4);
+        sel.add_selection(4, 4);
+        sel.set_main(0);
+        sel.remove_duplicates();
+        assert_eq!(sel.count(), 2, "first empty range kept, duplicate dropped");
+        assert_eq!(sel.main(), 0);
+    }
+
+    #[test]
+    fn rotate_and_swap() {
+        let mut sel = Selection::new();
+        sel.set_selection(0, 2);
+        sel.add_selection(4, 6);
+        sel.add_selection(8, 10);
+        sel.set_main(0);
+        sel.rotate_main();
+        assert_eq!(sel.main(), 1);
+        sel.set_main(2);
+        sel.rotate_main();
+        assert_eq!(sel.main(), 0);
+        sel.swap_main_anchor_caret();
+        assert_eq!(
+            sel.range_main(),
+            SelectionRange {
+                anchor: 2,
+                caret: 0
+            }
+        );
+    }
+}

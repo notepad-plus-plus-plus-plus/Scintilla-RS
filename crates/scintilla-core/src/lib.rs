@@ -23,6 +23,7 @@ pub mod notification;
 pub mod perline;
 pub mod runstyles;
 pub mod search;
+pub mod selection;
 pub mod undo;
 
 pub use decorations::{Decorations, INDICATOR_IME, INDICATOR_MAX, IndicatorAttributes};
@@ -36,4 +37,5 @@ pub use perline::{
 };
 pub use runstyles::{FillResult, RunStyles};
 pub use search::find_option;
+pub use selection::{Selection, SelectionRange};
 pub use undo::{Step, UndoStack};
