@@ -6,6 +6,10 @@
 //! boundaries.
 
 use crate::gapvec::GapVec;
+use crate::perline::{
+    FoldExpanded, FoldLevels, LineMarkers, LineStates, is_subordinate, level_is_header,
+    level_is_whitespace, level_number,
+};
 use crate::undo::{Step, UndoStack};
 use thiserror::Error;
 
@@ -66,6 +70,53 @@ pub enum Error {
     LineOutOfRange { line: usize, lines: usize },
 }
 
+/// Counts the line slots removed by deleting `bytes` at `start`, mirroring
+/// the upstream `CellBuffer::DeleteChars` line bookkeeping: one slot per
+/// terminator sequence fully inside the range, plus the fixup when the
+/// deletion splices a `\r` directly before a `\n`. Returns the first
+/// removed slot index and the count.
+fn removed_line_slots(bytes: &[u8], start: usize, ch_before: u8, ch_after: u8) -> (usize, usize) {
+    let mut count = 0usize;
+    let mut first_term: Option<usize> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' => {
+                // Upstream skips the removal when the deleted `\r` is
+                // followed by a surviving `\n` (half of a CRLF pair).
+                let partner = if i + 1 < bytes.len() {
+                    Some(bytes[i + 1])
+                } else {
+                    Some(ch_after)
+                };
+                if partner != Some(b'\n') {
+                    count += 1;
+                    if first_term.is_none() {
+                        first_term = Some(start + i);
+                    }
+                }
+            }
+            b'\n' => {
+                // Upstream ignoreNL: a leading `\n` whose preceding byte is
+                // the `\r` of a pair is not a removal on its own.
+                if !(i == 0 && ch_before == b'\r') {
+                    count += 1;
+                    if first_term.is_none() {
+                        first_term = Some(start + i);
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let _ = ch_after; // only used through the partner rule above
+    match first_term {
+        Some(pos) => (pos, count),
+        None => (0, 0),
+    }
+}
+
 /// A stored edit range kept for undo application.
 #[derive(Debug, Clone)]
 struct Removed {
@@ -80,6 +131,11 @@ pub struct Document {
     styles: GapVec<u8>,
     /// Start offset of every line; always begins with `0` and is sorted.
     line_starts: Vec<usize>,
+    /// Per-line metadata: markers, fold levels, line states, expansion.
+    markers: LineMarkers,
+    fold_levels: FoldLevels,
+    line_states: LineStates,
+    fold_expanded: FoldExpanded,
     eol_mode: EolMode,
     read_only: bool,
     undo: UndoStack,
@@ -101,6 +157,10 @@ impl Document {
             text: GapVec::new(),
             styles: GapVec::new(),
             line_starts: vec![0],
+            markers: LineMarkers::new(),
+            fold_levels: FoldLevels::new(),
+            line_states: LineStates::new(),
+            fold_expanded: FoldExpanded::new(),
             eol_mode: EolMode::default(),
             read_only: false,
             undo: UndoStack::new(),
@@ -199,6 +259,18 @@ impl Document {
     /// Style byte at `pos`, or `0` past the end (`SCI_GETSTYLEAT`).
     pub fn style_at(&self, pos: usize) -> u8 {
         self.styles.get(pos).unwrap_or(0)
+    }
+
+    /// Borrow the document bytes from `from` to the end contiguously,
+    /// moving the internal gap to `from` (no copy).
+    pub fn bytes_from(&mut self, from: usize) -> &[u8] {
+        self.text.slice_from(from)
+    }
+
+    /// Borrow the document bytes from the start to `to` contiguously,
+    /// moving the internal gap to `to` (no copy).
+    pub fn bytes_to(&mut self, to: usize) -> &[u8] {
+        self.text.slice_to(to)
     }
 
     /// Copies bytes in `range` out of the document.
@@ -406,6 +478,21 @@ impl Document {
             bytes: self.text.slice_copy(start..end),
             styles: self.styles.slice_copy(start..end),
         };
+        // Line-structure bookkeeping runs on the original text: it needs the
+        // terminator that follows the range and the byte before it.
+        let ch_before = if start > 0 {
+            self.byte_at(start - 1)
+        } else {
+            0
+        };
+        let ch_after = self.byte_at(end);
+        let removal = removed_line_slots(&removed.bytes, start, ch_before, ch_after);
+        // The first removed slot is the line containing the first removed
+        // terminator.
+        let removal = match removal {
+            (pos, count) if count > 0 => (self.line_from_position(pos), count),
+            _ => (0, 0),
+        };
         if record {
             self.undo.record(Step::Delete {
                 pos: start,
@@ -415,7 +502,7 @@ impl Document {
         }
         self.text.remove(start..end);
         self.styles.remove(start..end);
-        self.update_line_starts_delete(start, end);
+        self.update_line_starts_delete(start, end, removal);
         self.adjust_styling_after_delete(start, end);
     }
 
@@ -438,6 +525,14 @@ impl Document {
                 new_starts.push(pos + idx + 1);
             }
         }
+        let inherit_line = self.line_from_position(pos);
+        // New lines inherit the metadata of the line they were split from.
+        self.markers.insert_lines(i0, new_starts.len());
+        self.fold_levels
+            .insert_lines(i0, new_starts.len(), inherit_line);
+        self.line_states
+            .insert_lines(i0, new_starts.len(), inherit_line);
+        self.fold_expanded.insert_lines(i0, new_starts.len());
         self.line_starts.splice(i0..i0, new_starts.iter().copied());
         let shift_from = i0 + new_starts.len();
         for start in &mut self.line_starts[shift_from..] {
@@ -445,15 +540,28 @@ impl Document {
         }
     }
 
-    fn update_line_starts_delete(&mut self, start: usize, end: usize) {
-        // Entries in (start, end] vanish: a line fully inside the removed
-        // range is gone, and the line that started exactly at `end` merges
-        // into the line that contains (or starts at) `start`.
+    fn update_line_starts_delete(&mut self, start: usize, end: usize, removal: (usize, usize)) {
+        let (first_slot, count) = removal;
+        if count > 0 {
+            // The slots of the removed lines merge upward or shift, mirroring
+            // the upstream RemoveLine behaviour.
+            self.markers.remove_lines(first_slot, count);
+            self.fold_levels.remove_lines(first_slot, count);
+            self.line_states.remove_lines(first_slot, count);
+            self.fold_expanded.remove_lines(first_slot, count);
+            self.line_starts.drain(first_slot..first_slot + count);
+        }
+        // Surviving entries map like the upstream line-start partition:
+        // entries at or before `start` stay, entries at or after `end` shift
+        // by the deleted length, and an entry inside the deleted range (the
+        // last line start when everything is deleted) collapses to `start`.
+        let delta = end - start;
         let i0 = self.line_starts.partition_point(|&s| s <= start);
-        let i1 = self.line_starts.partition_point(|&s| s <= end);
-        self.line_starts.drain(i0..i1);
         for s in &mut self.line_starts[i0..] {
-            *s -= end - start;
+            *s = if *s >= end { *s - delta } else { start };
+        }
+        if let Some(first) = self.line_starts.first_mut() {
+            *first = 0;
         }
     }
 
@@ -610,6 +718,178 @@ impl Document {
     }
 
     // ------------------------------------------------------------------
+    // Markers
+    // ------------------------------------------------------------------
+
+    /// Adds `marker_num` to `line`, returning a new sequential handle
+    /// (`SCI_MARKERADD`). Marker numbers above `MARKER_MAX` are rejected.
+    pub fn add_mark(&mut self, line: usize, marker_num: u8) -> Option<i32> {
+        if line >= self.line_count() {
+            return None;
+        }
+        self.markers.add_mark(line, marker_num)
+    }
+
+    /// Removes one marker `marker_num` from `line`; `-1` clears the line
+    /// (`SCI_MARKERDELETE`).
+    pub fn delete_mark(&mut self, line: usize, marker_num: i32) -> bool {
+        self.markers.delete_mark(line, marker_num)
+    }
+
+    /// Removes all markers with `marker_num` everywhere; `-1` removes every
+    /// marker (`SCI_MARKERDELETEALL`).
+    pub fn delete_all_marks(&mut self, marker_num: i32) -> bool {
+        self.markers.delete_all_marks(marker_num)
+    }
+
+    /// Bit set of markers on `line` (`SCI_MARKERGET`).
+    pub fn mark_value(&self, line: usize) -> i32 {
+        self.markers.mark_value(line)
+    }
+
+    /// First line at or after `line_start` with a marker in `mask`
+    /// (`SCI_MARKERNEXT`).
+    pub fn marker_next(&self, line_start: usize, mask: i32) -> Option<usize> {
+        self.markers.marker_next(line_start, mask)
+    }
+
+    /// Last line at or before `line` with a marker in `mask`
+    /// (`SCI_MARKERPREVIOUS`).
+    pub fn marker_previous(&self, line: usize, mask: i32) -> Option<usize> {
+        self.markers.marker_previous(line, mask)
+    }
+
+    /// The line carrying `handle` (`SCI_MARKERLINEFROMHANDLE`).
+    pub fn line_from_handle(&self, handle: i32) -> Option<usize> {
+        self.markers.line_from_handle(handle)
+    }
+
+    /// Deletes the marker with `handle` (`SCI_MARKERDELETEHANDLE`).
+    pub fn delete_mark_from_handle(&mut self, handle: i32) -> bool {
+        self.markers.delete_mark_from_handle(handle)
+    }
+
+    /// The `which`-th handle on `line` (`SCI_MARKERHANDLEFROMLINE`).
+    pub fn handle_from_line(&self, line: usize, which: usize) -> Option<i32> {
+        self.markers.handle_from_line(line, which)
+    }
+
+    /// The `which`-th marker number on `line` (`SCI_MARKERNUMBERFROMLINE`).
+    pub fn number_from_line(&self, line: usize, which: usize) -> Option<u8> {
+        self.markers.number_from_line(line, which)
+    }
+
+    // ------------------------------------------------------------------
+    // Folding and line state
+    // ------------------------------------------------------------------
+
+    /// Sets the fold level of `line`, returning the previous value
+    /// (`SCI_SETFOLDLEVEL`).
+    pub fn set_fold_level(&mut self, line: usize, level: i32) -> i32 {
+        self.fold_levels.set_level(line, level, self.line_count())
+    }
+
+    /// The fold level of `line` (`SCI_GETFOLDLEVEL`).
+    pub fn get_fold_level(&self, line: usize) -> i32 {
+        self.fold_levels.get_level(line)
+    }
+
+    /// The nearest header above `line` with a smaller level, if any
+    /// (`SCI_GETFOLDPARENT`).
+    pub fn fold_parent(&self, line: usize) -> Option<usize> {
+        let level = level_number(self.fold_levels.get_level(line));
+        for line_look in (0..line).rev() {
+            let level_try = self.fold_levels.get_level(line_look);
+            if level_is_header(level_try) && level_number(level_try) < level {
+                return Some(line_look);
+            }
+        }
+        None
+    }
+
+    /// The last line subordinate to `line_parent` (`SCI_GETLASTCHILD`).
+    /// `level` overrides the parent level; `last_line` bounds the search.
+    pub fn last_child(
+        &self,
+        line_parent: usize,
+        level: Option<i32>,
+        last_line: Option<isize>,
+    ) -> isize {
+        let level_start = level.map_or_else(
+            || level_number(self.fold_levels.get_level(line_parent)),
+            level_number,
+        );
+        let max_line = self.line_count().saturating_sub(1);
+        let look_last = last_line.map_or(max_line, |l| (l.max(0) as usize).min(max_line));
+        let mut line_max = line_parent;
+        while line_max < max_line {
+            let level_try = self.fold_levels.get_level(line_max + 1);
+            if !is_subordinate(level_start, level_try) {
+                break;
+            }
+            if line_max >= look_last && !level_is_whitespace(self.fold_levels.get_level(line_max)) {
+                break;
+            }
+            line_max += 1;
+        }
+        if line_max > line_parent
+            && level_start > level_number(self.fold_levels.get_level(line_max + 1))
+            && level_is_whitespace(self.fold_levels.get_level(line_max))
+        {
+            line_max -= 1;
+        }
+        line_max as isize
+    }
+
+    /// Marks a fold region expanded or collapsed (`SCI_SETFOLDEXPANDED`).
+    pub fn set_fold_expanded(&mut self, line: usize, expanded: bool) {
+        self.fold_expanded.set_expanded(line, expanded);
+    }
+
+    /// Whether the fold region containing `line` is expanded
+    /// (`SCI_GETFOLDEXPANDED`). Untracked lines are expanded.
+    pub fn fold_expanded(&self, line: usize) -> bool {
+        self.fold_expanded.is_expanded(line)
+    }
+
+    /// Whether `line` is visible given the expansion of its ancestor fold
+    /// regions (`SCI_GETLINEVISIBLE`).
+    ///
+    /// This is a document-level approximation: the upstream view also
+    /// accounts for display options that do not exist in this engine.
+    pub fn line_visible(&self, line: usize) -> bool {
+        let mut current = line;
+        loop {
+            match self.fold_parent(current) {
+                Some(parent) => {
+                    if !self.fold_expanded.is_expanded(parent) {
+                        return false;
+                    }
+                    current = parent;
+                }
+                None => return true,
+            }
+        }
+    }
+
+    /// Sets the extra state integer of `line`, returning the previous value
+    /// (`SCI_SETLINESTATE`).
+    pub fn set_line_state(&mut self, line: usize, state: i32) -> i32 {
+        self.line_states
+            .set_line_state(line, state, self.line_count())
+    }
+
+    /// The extra state integer of `line` (`SCI_GETLINESTATE`).
+    pub fn get_line_state(&self, line: usize) -> i32 {
+        self.line_states.get_line_state(line)
+    }
+
+    /// Number of tracked line states (`SCI_GETMAXLINESTATE`).
+    pub fn max_line_state(&self) -> usize {
+        self.line_states.max_line_state()
+    }
+
+    // ------------------------------------------------------------------
     // Whole-document operations
     // ------------------------------------------------------------------
 
@@ -634,6 +914,10 @@ impl Document {
             self.styles.remove(0..len);
         }
         self.line_starts = vec![0];
+        self.markers = LineMarkers::new();
+        self.fold_levels = FoldLevels::new();
+        self.line_states = LineStates::new();
+        self.fold_expanded = FoldExpanded::new();
         self.styling_pos = 0;
         self.end_styled = 0;
         self.undo.clear();

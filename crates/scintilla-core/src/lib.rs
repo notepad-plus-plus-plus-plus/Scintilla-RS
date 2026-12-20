@@ -18,11 +18,16 @@ pub mod document;
 pub mod editor;
 pub mod gapvec;
 pub mod messages;
+pub mod perline;
 pub mod search;
 pub mod undo;
 
 pub use document::{Document, EolMode, Error};
 pub use editor::{CP_UTF8, Editor, MessageIO};
 pub use messages::Message;
+pub use perline::{
+    FOLD_LEVEL_BASE, FOLD_LEVEL_HEADER_FLAG, FOLD_LEVEL_NUMBER_MASK, FOLD_LEVEL_WHITE_FLAG,
+    FoldExpanded, FoldLevels, LineMarkers, LineStates, MARKER_MAX,
+};
 pub use search::find_option;
 pub use undo::{Step, UndoStack};

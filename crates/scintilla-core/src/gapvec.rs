@@ -135,6 +135,23 @@ impl<T: Copy + Default> GapVec<T> {
         }
     }
 
+    /// Moves the gap to `at` and returns the stored elements from `at` to
+    /// the end as a contiguous borrowed slice (zero copy after the move).
+    pub fn slice_from(&mut self, at: usize) -> &[T] {
+        assert!(at <= self.len(), "slice_from out of range");
+        self.move_gap(at);
+        let len = self.len() - at;
+        &self.buf[self.gap.end..self.gap.end + len]
+    }
+
+    /// Moves the gap to `at` and returns the stored elements from the start
+    /// to `at` as a contiguous borrowed slice (zero copy after the move).
+    pub fn slice_to(&mut self, at: usize) -> &[T] {
+        assert!(at <= self.len(), "slice_to out of range");
+        self.move_gap(at);
+        &self.buf[..at]
+    }
+
     /// Iterates over the stored elements in order.
     pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
         let gap_len = self.gap.len();

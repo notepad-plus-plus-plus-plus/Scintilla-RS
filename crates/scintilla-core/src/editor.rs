@@ -127,6 +127,37 @@ impl Editor {
         }
     }
 
+    /// Computes the target position of a caret-movement command
+    /// (upstream `PositionMove`, document-based variants only).
+    fn navigation_position(&mut self, command: NavCommand, pos: usize) -> usize {
+        let table = self.word_chars();
+        let hay = self.doc.bytes_to(self.doc.len());
+        match command {
+            NavCommand::WordLeft => next_word_start(&table, hay, pos, -1),
+            NavCommand::WordRight => next_word_start(&table, hay, pos, 1),
+            NavCommand::WordLeftEnd => next_word_end(&table, hay, pos, -1),
+            NavCommand::WordRightEnd => next_word_end(&table, hay, pos, 1),
+            NavCommand::WordPartLeft => word_part_left(hay, pos),
+            NavCommand::WordPartRight => word_part_right(hay, pos),
+            NavCommand::Home => self
+                .doc
+                .position_from_line(self.doc.line_from_position(pos)),
+            NavCommand::LineEnd => self
+                .doc
+                .line_end_position(self.doc.line_from_position(pos))
+                .unwrap_or(pos),
+            NavCommand::VCHome => vchome_position(&self.doc, pos),
+        }
+    }
+
+    /// Moves the caret for a movement message: the caret moves, the anchor
+    /// follows (upstream collapses to `SelectionRange(spCaret)`).
+    fn move_caret_by_command(&mut self, command: NavCommand) {
+        let caret = self.caret;
+        let new_caret = self.navigation_position(command, caret);
+        self.set_sel_raw(new_caret, new_caret);
+    }
+
     // ------------------------------------------------------------------
     // Editing through caret/selection
     // ------------------------------------------------------------------
@@ -528,14 +559,17 @@ impl Editor {
             SearchNext => {
                 let pattern = nul_terminated_input(io);
                 let word_chars = self.word_chars();
-                let hay = self.doc.slice_copy(0..self.doc.len()).unwrap_or_default();
-                let m = find_forward(&hay, self.caret, pattern, wparam as u32, &word_chars)
+                // Borrow the document bytes contiguously instead of copying.
+                let hay = self.doc.bytes_from(self.caret);
+                let m = find_forward(hay, 0, pattern, wparam as u32, &word_chars)
                     .ok()
                     .flatten();
                 match m {
                     Some(m) => {
-                        self.set_sel_raw(m.start, m.end);
-                        m.start as isize
+                        let start_abs = self.caret + m.start;
+                        let end_abs = self.caret + m.end;
+                        self.set_sel_raw(start_abs, end_abs);
+                        start_abs as isize
                     }
                     None => -1,
                 }
@@ -543,8 +577,8 @@ impl Editor {
             SearchPrev => {
                 let pattern = nul_terminated_input(io);
                 let word_chars = self.word_chars();
-                let hay = self.doc.slice_copy(0..self.doc.len()).unwrap_or_default();
-                let m = find_backward(&hay, self.caret, pattern, wparam as u32, &word_chars)
+                let hay = self.doc.bytes_to(self.caret);
+                let m = find_backward(hay, hay.len(), pattern, wparam as u32, &word_chars)
                     .ok()
                     .flatten();
                 match m {
@@ -556,8 +590,338 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Caret movement by word and line ----------------------
+            WordLeft => {
+                self.move_caret_by_command(NavCommand::WordLeft);
+                0
+            }
+            WordRight => {
+                self.move_caret_by_command(NavCommand::WordRight);
+                0
+            }
+            WordLeftEnd => {
+                self.move_caret_by_command(NavCommand::WordLeftEnd);
+                0
+            }
+            WordRightEnd => {
+                self.move_caret_by_command(NavCommand::WordRightEnd);
+                0
+            }
+            WordPartLeft => {
+                self.move_caret_by_command(NavCommand::WordPartLeft);
+                0
+            }
+            WordPartRight => {
+                self.move_caret_by_command(NavCommand::WordPartRight);
+                0
+            }
+            Home => {
+                self.move_caret_by_command(NavCommand::Home);
+                0
+            }
+            LineEnd => {
+                self.move_caret_by_command(NavCommand::LineEnd);
+                0
+            }
+            VCHome => {
+                self.move_caret_by_command(NavCommand::VCHome);
+                0
+            }
+            DocumentStart => {
+                self.set_sel_raw(0, 0);
+                0
+            }
+            DocumentEnd => {
+                let len = self.doc.len();
+                self.set_sel_raw(len, len);
+                0
+            }
+
+            // ---- Word and line deletion -------------------------------
+            DelWordLeft => {
+                let caret = self.caret;
+                let start = self.navigation_position(NavCommand::WordLeft, caret);
+                let _ = self.doc.delete_range(start..caret);
+                self.set_sel_raw(start, start);
+                0
+            }
+            DelWordRight => {
+                let caret = self.caret;
+                let end = self.navigation_position(NavCommand::WordRight, caret);
+                let _ = self.doc.delete_range(caret..end);
+                self.set_sel_raw(caret, caret);
+                0
+            }
+            DelLineLeft => {
+                let caret = self.caret;
+                let line = self.doc.line_from_position(caret);
+                let start = self.doc.position_from_line(line);
+                let _ = self.doc.delete_range(start..caret);
+                self.set_sel_raw(start, start);
+                0
+            }
+            DelLineRight => {
+                let caret = self.caret;
+                let line = self.doc.line_from_position(caret);
+                let end = self.doc.line_end_position(line).unwrap_or(caret);
+                let _ = self.doc.delete_range(caret..end);
+                self.set_sel_raw(caret, caret);
+                0
+            }
+
+            // ---- Line commands ----------------------------------------
+            LineDelete => {
+                let line = self.doc.line_from_position(self.caret);
+                let start = self.doc.line_start(line).unwrap_or(0);
+                let next_start = if line + 1 < self.doc.line_count() {
+                    self.doc.line_start(line + 1).unwrap_or(self.doc.len())
+                } else {
+                    self.doc.len()
+                };
+                let _ = self.doc.delete_range(start..next_start);
+                self.set_sel_raw(start, start);
+                0
+            }
+            LineTranspose => {
+                let line = self.doc.line_from_position(self.caret);
+                if line > 0 {
+                    let start_previous = self.doc.line_start(line - 1).unwrap_or(0);
+                    let previous = self
+                        .doc
+                        .slice_copy(
+                            start_previous
+                                ..self
+                                    .doc
+                                    .line_end_position(line - 1)
+                                    .unwrap_or(start_previous),
+                        )
+                        .unwrap_or_default();
+                    let start_current = self.doc.line_start(line).unwrap_or(0);
+                    let current = self
+                        .doc
+                        .slice_copy(
+                            start_current
+                                ..self.doc.line_end_position(line).unwrap_or(start_current),
+                        )
+                        .unwrap_or_default();
+                    self.doc.begin_undo_action();
+                    let _ = self
+                        .doc
+                        .delete_range(start_current..start_current + current.len());
+                    let _ = self
+                        .doc
+                        .delete_range(start_previous..start_previous + previous.len());
+                    let mut caret = start_current - previous.len();
+                    let _ = self.doc.insert_bytes(start_previous, &current);
+                    caret += current.len();
+                    let _ = self.doc.insert_bytes(caret, &previous);
+                    self.doc.end_undo_action();
+                    // Caret moves to the start of the (swapped) current line.
+                    self.set_sel_raw(caret, caret);
+                }
+                0
+            }
+            LineDuplicate => {
+                let line = self.doc.line_from_position(self.caret);
+                let start = self.doc.line_start(line).unwrap_or(0);
+                let end = self.doc.line_end_position(line).unwrap_or(start);
+                let text = self.doc.slice_copy(start..end).unwrap_or_default();
+                let eol = self.doc.eol_mode().bytes();
+                self.doc.begin_undo_action();
+                let _ = self
+                    .doc
+                    .insert_str(end, std::str::from_utf8(eol).unwrap_or("\n"));
+                let _ = self.doc.insert_bytes(end + eol.len(), &text);
+                self.doc.end_undo_action();
+                0
+            }
+            LinesJoin => {
+                let (tstart, tend) = (
+                    self.target_start.min(self.target_end),
+                    self.target_start.max(self.target_end),
+                );
+                let mut end = tend;
+                let line = self.doc.line_from_position(tstart);
+                self.doc.begin_undo_action();
+                while let Ok(pos) = self.doc.line_end_position(line) {
+                    if pos >= self.doc.len() || pos >= end {
+                        break;
+                    }
+                    let ch_prev = if pos > 0 {
+                        self.doc.byte_at(pos - 1)
+                    } else {
+                        0
+                    };
+                    let width =
+                        if self.doc.byte_at(pos) == b'\r' && self.doc.byte_at(pos + 1) == b'\n' {
+                            2
+                        } else {
+                            1
+                        };
+                    let _ = self.doc.delete_range(pos..pos + width);
+                    if ch_prev != b' ' {
+                        // Ensure at least one space separates joined lines.
+                        if self.doc.insert_str(pos, " ").is_ok() {
+                            end += 1;
+                        }
+                    }
+                }
+                self.doc.end_undo_action();
+                self.target_end = end;
+                0
+            }
+            TargetWholeDocument => {
+                let len = self.doc.len();
+                self.target_start = 0;
+                self.target_end = len;
+                0
+            }
+
+            // ---- Markers ----------------------------------------------
+            MarkerAdd => match self
+                .doc
+                .add_mark(wparam, lparam.clamp(0, u8::MAX as isize) as u8)
+            {
+                Some(handle) => handle as isize,
+                None => -1,
+            },
+            MarkerAddSet => {
+                let line = wparam.min(self.doc.line_count().saturating_sub(1));
+                let mut value = lparam.max(0);
+                for num in 0..=u8::MAX as isize {
+                    if value & 1 == 1 {
+                        let _ = self.doc.add_mark(line, num as u8);
+                    }
+                    value >>= 1;
+                    if value == 0 {
+                        break;
+                    }
+                }
+                0
+            }
+            MarkerDelete => {
+                let line = wparam.min(self.doc.line_count().saturating_sub(1));
+                self.doc.delete_mark(line, lparam as i32);
+                0
+            }
+            MarkerDeleteAll => {
+                self.doc.delete_all_marks(wparam as u32 as i32);
+                0
+            }
+            MarkerGet => {
+                let line = wparam.min(self.doc.line_count().saturating_sub(1));
+                self.doc.mark_value(line) as isize
+            }
+            MarkerNext => self
+                .doc
+                .marker_next(wparam, lparam as i32)
+                .map_or(-1, |line| line as isize),
+            MarkerPrevious => self
+                .doc
+                .marker_previous(
+                    wparam.min(self.doc.line_count().saturating_sub(1)),
+                    lparam as i32,
+                )
+                .map_or(-1, |line| line as isize),
+            MarkerLineFromHandle => self
+                .doc
+                .line_from_handle(wparam as i32)
+                .map_or(-1, |line| line as isize),
+            MarkerDeleteHandle => {
+                self.doc.delete_mark_from_handle(wparam as i32);
+                0
+            }
+            MarkerHandleFromLine => self
+                .doc
+                .handle_from_line(
+                    wparam.min(self.doc.line_count().saturating_sub(1)),
+                    lparam.max(0) as usize,
+                )
+                .map_or(-1, |h| h as isize),
+            MarkerNumberFromLine => self
+                .doc
+                .number_from_line(
+                    wparam.min(self.doc.line_count().saturating_sub(1)),
+                    lparam.max(0) as usize,
+                )
+                .map_or(-1, |n| n as isize),
+
+            // ---- Folding and line state -------------------------------
+            SetFoldLevel => self.doc.set_fold_level(wparam, lparam as i32) as isize,
+            GetFoldLevel => self.doc.get_fold_level(wparam) as isize,
+            GetLastChild => {
+                let level = if lparam < 0 {
+                    None
+                } else {
+                    Some(lparam as i32)
+                };
+                self.doc.last_child(wparam, level, None)
+            }
+            GetFoldParent => self
+                .doc
+                .fold_parent(wparam)
+                .map_or(-1, |line| line as isize),
+            GetLineVisible => self.doc.line_visible(wparam) as isize,
+            SetFoldExpanded => {
+                self.doc.set_fold_expanded(wparam, lparam != 0);
+                0
+            }
+            GetFoldExpanded => self.doc.fold_expanded(wparam) as isize,
+            SetLineState => self.doc.set_line_state(wparam, lparam as i32) as isize,
+            GetLineState => self.doc.get_line_state(wparam) as isize,
+            GetMaxLineState => self.doc.max_line_state() as isize,
         }
     }
+}
+
+/// Navigation commands shared by movement messages (`PositionMove` upstream).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NavCommand {
+    WordLeft,
+    WordRight,
+    WordLeftEnd,
+    WordRightEnd,
+    WordPartLeft,
+    WordPartRight,
+    Home,
+    LineEnd,
+    VCHome,
+}
+
+/// Character classes for word navigation, mirroring the upstream
+/// `CharacterClass` / `CharClassify` defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CharClass {
+    NewLine,
+    Space,
+    Word,
+    Punctuation,
+}
+
+fn classify(table: &[bool; 256], b: u8) -> CharClass {
+    match b {
+        b'\r' | b'\n' => CharClass::NewLine,
+        b if b <= b' ' || b == 0x7F => CharClass::Space,
+        b if table[b as usize] => CharClass::Word,
+        _ => CharClass::Punctuation,
+    }
+}
+
+/// Upstream `IsPunctuation`: the ASCII punctuation set (includes `_`).
+fn is_punctuation(b: u8) -> bool {
+    matches!(b, b'!'..=b'/' | b':'..=b'@' | b'['..=b'`' | b'{'..=b'~')
+}
+
+/// Upstream `IsASpace`.
+fn is_a_space(b: u8) -> bool {
+    b == b' ' || (0x09..=0x0D).contains(&b)
+}
+
+/// Upstream `IsWordPartSeparator`: a word-class punctuation byte, which for
+/// ASCII is exactly `_`.
+fn is_word_part_separator(b: u8) -> bool {
+    b == b'_'
 }
 
 /// Input bytes limited to `wparam` bytes (upstream length parameters).
@@ -573,4 +937,189 @@ fn nul_terminated_input<'b>(io: &MessageIO<'b>) -> &'b [u8] {
     } else {
         io.input
     }
+}
+
+/// Upstream `Document::NextWordStart`: movement by whole words, crossing
+/// space runs. Byte-level port; multi-byte sequences move per byte.
+fn next_word_start(table: &[bool; 256], hay: &[u8], mut pos: usize, delta: i32) -> usize {
+    let class = |b: u8| classify(table, b);
+    if delta < 0 {
+        while pos > 0 && class(hay[pos - 1]) == CharClass::Space {
+            pos -= 1;
+        }
+        if pos > 0 {
+            let cc_start = class(hay[pos - 1]);
+            while pos > 0 && class(hay[pos - 1]) == cc_start {
+                pos -= 1;
+            }
+        }
+    } else if pos < hay.len() {
+        let cc_start = class(hay[pos]);
+        while pos < hay.len() && class(hay[pos]) == cc_start {
+            pos += 1;
+        }
+        while pos < hay.len() && class(hay[pos]) == CharClass::Space {
+            pos += 1;
+        }
+    }
+    pos
+}
+
+/// Upstream `Document::NextWordEnd`: movement to word ends.
+fn next_word_end(table: &[bool; 256], hay: &[u8], mut pos: usize, delta: i32) -> usize {
+    let class = |b: u8| classify(table, b);
+    if delta < 0 {
+        if pos > 0 {
+            let cc_start = class(hay[pos - 1]);
+            if cc_start != CharClass::Space {
+                while pos > 0 && class(hay[pos - 1]) == cc_start {
+                    pos -= 1;
+                }
+            }
+            while pos > 0 && class(hay[pos - 1]) == CharClass::Space {
+                pos -= 1;
+            }
+        }
+    } else {
+        while pos < hay.len() && class(hay[pos]) == CharClass::Space {
+            pos += 1;
+        }
+        if pos < hay.len() {
+            let cc_start = class(hay[pos]);
+            while pos < hay.len() && class(hay[pos]) == cc_start {
+                pos += 1;
+            }
+        }
+    }
+    pos
+}
+
+/// Upstream `Document::WordPartLeft`: movement to camel-case word parts.
+fn word_part_left(hay: &[u8], mut pos: usize) -> usize {
+    if pos == 0 {
+        return 0;
+    }
+    pos -= 1;
+    if is_word_part_separator(hay[pos]) {
+        while pos > 0 && is_word_part_separator(hay[pos - 1]) {
+            pos -= 1;
+        }
+    }
+    if pos > 0 {
+        let ce = hay[pos];
+        pos -= 1;
+        let next = |p: usize| hay.get(p).copied().unwrap_or(b' ');
+        if ce.is_ascii_lowercase() {
+            while pos > 0 && next(pos).is_ascii_lowercase() {
+                pos -= 1;
+            }
+            if !next(pos).is_ascii_uppercase() && !next(pos).is_ascii_lowercase() {
+                pos += 1;
+            }
+        } else if ce.is_ascii_uppercase() {
+            while pos > 0 && next(pos).is_ascii_uppercase() {
+                pos -= 1;
+            }
+            if !next(pos).is_ascii_uppercase() {
+                pos += 1;
+            }
+        } else if ce.is_ascii_digit() {
+            while pos > 0 && next(pos).is_ascii_digit() {
+                pos -= 1;
+            }
+            if !next(pos).is_ascii_digit() {
+                pos += 1;
+            }
+        } else if is_punctuation(ce) {
+            while pos > 0 && is_punctuation(next(pos)) {
+                pos -= 1;
+            }
+            if !is_punctuation(next(pos)) {
+                pos += 1;
+            }
+        } else if is_a_space(ce) {
+            while pos > 0 && is_a_space(next(pos)) {
+                pos -= 1;
+            }
+            if !is_a_space(next(pos)) {
+                pos += 1;
+            }
+        } else if ce >= 0x80 {
+            while pos > 0 && next(pos) >= 0x80 {
+                pos -= 1;
+            }
+            if next(pos) < 0x80 {
+                pos += 1;
+            }
+        } else {
+            pos += 1;
+        }
+    }
+    pos
+}
+
+/// Upstream `Document::WordPartRight`: movement to camel-case word parts.
+fn word_part_right(hay: &[u8], mut pos: usize) -> usize {
+    if is_word_part_separator(*hay.get(pos).unwrap_or(&b' ')) {
+        while pos < hay.len() && is_word_part_separator(hay[pos]) {
+            pos += 1;
+        }
+    }
+    let Some(ce) = hay.get(pos).copied() else {
+        return pos;
+    };
+    if ce >= 0x80 {
+        while pos < hay.len() && hay[pos] >= 0x80 {
+            pos += 1;
+        }
+    } else if ce.is_ascii_lowercase() {
+        while pos < hay.len() && hay[pos].is_ascii_lowercase() {
+            pos += 1;
+        }
+    } else if ce.is_ascii_uppercase() {
+        if hay.get(pos + 1).is_some_and(|&b| b.is_ascii_lowercase()) {
+            pos += 1;
+            while pos < hay.len() && hay[pos].is_ascii_lowercase() {
+                pos += 1;
+            }
+        } else {
+            while pos < hay.len() && hay[pos].is_ascii_uppercase() {
+                pos += 1;
+            }
+        }
+        if hay.get(pos).is_some_and(|&b| b.is_ascii_lowercase())
+            && pos > 0
+            && hay[pos - 1].is_ascii_uppercase()
+        {
+            pos -= 1;
+        }
+    } else if ce.is_ascii_digit() {
+        while pos < hay.len() && hay[pos].is_ascii_digit() {
+            pos += 1;
+        }
+    } else if is_punctuation(ce) {
+        while pos < hay.len() && is_punctuation(hay[pos]) {
+            pos += 1;
+        }
+    } else if is_a_space(ce) {
+        while pos < hay.len() && is_a_space(hay[pos]) {
+            pos += 1;
+        }
+    } else {
+        pos += 1;
+    }
+    pos
+}
+
+/// Upstream `Document::VCHomePosition`: alternating between the first
+/// non-blank column and the start of the line.
+fn vchome_position(doc: &Document, pos: usize) -> usize {
+    let line = doc.line_from_position(pos);
+    let start = doc.line_start(line).unwrap_or(0);
+    let end = doc.line_end_position(line).unwrap_or(start);
+    let mut start_text = start;
+    while start_text < end && matches!(doc.byte_at(start_text), b' ' | b'\t') {
+        start_text += 1;
+    }
+    if pos == start_text { start } else { start_text }
 }
