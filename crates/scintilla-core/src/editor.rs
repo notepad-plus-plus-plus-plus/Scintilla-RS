@@ -73,6 +73,10 @@ pub struct Editor {
     /// `SCI_SETOVERTYPE` flag: typed replacements overwrite the character at
     /// the caret instead of inserting.
     overtype: bool,
+    /// `SCI_HIDESELECTION` flag.
+    selection_hidden: bool,
+    /// `SCI_SETEVENTMASK` value; the host filters notifications with it.
+    event_mask: i32,
     /// True when the current dispatch already repositioned the main range
     /// (the tail edit shift then leaves it alone).
     main_repositioned: bool,
@@ -107,6 +111,8 @@ impl Editor {
             rectangular_selection_modifier: 0,
             change_history_option: 0,
             overtype: false,
+            selection_hidden: false,
+            event_mask: 0,
             main_repositioned: false,
             ranges_final: false,
             notifications: Vec::new(),
@@ -529,6 +535,8 @@ impl Editor {
             NavCommand::DocumentEnd => self.doc.len(),
             NavCommand::LineUp => self.line_move_position(pos, -1),
             NavCommand::LineDown => self.line_move_position(pos, 1),
+            NavCommand::ParaUp => self.doc.para_up(pos),
+            NavCommand::ParaDown => self.doc.para_down(pos),
         }
     }
 
@@ -1144,6 +1152,68 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Container and navigation leftovers ---------------------
+            GetUndoCollection => self.doc.is_collecting_undo() as isize,
+            HideSelection => {
+                self.selection_hidden = wparam != 0;
+                0
+            }
+            GetSelectionHidden => self.selection_hidden as isize,
+            SetEventMask => {
+                self.event_mask = wparam as i32;
+                0
+            }
+            ParaDown => {
+                self.move_all_carets(NavCommand::ParaDown, false);
+                0
+            }
+            ParaDownExtend => {
+                self.move_all_carets(NavCommand::ParaDown, true);
+                0
+            }
+            ParaUp => {
+                self.move_all_carets(NavCommand::ParaUp, false);
+                0
+            }
+            ParaUpExtend => {
+                self.move_all_carets(NavCommand::ParaUp, true);
+                0
+            }
+            LineReverse => {
+                let (start, end, append_eol) = self.selected_line_block();
+                if start < end {
+                    let eol = String::from_utf8_lossy(self.doc.eol_mode().bytes()).into_owned();
+                    let block = self.doc.slice_copy(start..end).unwrap_or_default();
+                    let mut block_text = String::from_utf8_lossy(&block).into_owned();
+                    if append_eol {
+                        block_text.push_str(&eol);
+                    }
+                    let mut lines: Vec<&str> = block_text.split_inclusive('\n').collect();
+                    lines.reverse();
+                    let reversed: String = lines.concat();
+                    self.doc.begin_undo_action();
+                    let _ = self.doc.replace_range(start..end, &reversed);
+                    self.doc.end_undo_action();
+                    self.set_sel_raw(start, start);
+                }
+                0
+            }
+            DeleteRange => {
+                // Upstream routes this through `Document::DeleteChars`: a
+                // normal, undoable deletion.
+                let start = wparam;
+                let length = lparam.max(0) as usize;
+                let end = (start + length).min(self.doc.len());
+                if start < end {
+                    let _ = self.doc.delete_range(start..end);
+                }
+                0
+            }
+            ChangeInsertion => {
+                let bytes = sized_input(io, wparam).to_vec();
+                self.doc.change_last_undo_insertion(&bytes) as isize
             }
 
             // ---- Selection modes and rectangle extend -------------------
@@ -1877,6 +1947,8 @@ enum DeletionCommand {
 
 #[derive(Clone, Copy)]
 enum NavCommand {
+    ParaUp,
+    ParaDown,
     CharLeft,
     CharRight,
     LineUp,

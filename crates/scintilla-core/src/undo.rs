@@ -119,6 +119,23 @@ impl UndoStack {
         self.current != self.save_point.unwrap_or(usize::MAX)
     }
 
+    /// Upstream `ChangeLastUndoActionText`: replaces the inserted bytes of
+    /// the last applied action when it is an insertion.
+    pub fn change_last_insertion(&mut self, bytes: &[u8]) -> bool {
+        if self.current == 0 {
+            return false;
+        }
+        match &mut self.steps[self.current - 1] {
+            Step::Insert {
+                bytes: existing, ..
+            } => {
+                *existing = bytes.to_vec();
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_collecting(&self) -> bool {
         self.collecting
     }

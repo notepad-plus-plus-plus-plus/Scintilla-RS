@@ -161,6 +161,15 @@ bundled with Notepad++):
   movement converts a rectangle to stream selections; deletion commands
   materialize the same way. Virtual space (the `SC_SEL_*` variants beyond
   column 0) is not modelled.
+- Container and navigation leftovers: `SCI_GETUNDOCOLLECTION` (2019),
+  `SCI_HIDESELECTION` / `SCI_GETSELECTIONHIDDEN`, `SCI_SETEVENTMASK` (stored;
+  the host filters with it), `SCI_LINEREVERSE` (reverses the selected lines
+  in place), paragraph navigation `SCI_PARADOWN` / `SCI_PARAUP` and their
+  extend variants (upstream blank-line paragraph semantics, applied to every
+  selection), `SCI_DELETERANGE` (a normal undoable deletion like upstream's
+  `Document::DeleteChars` route), and `SCI_CHANGEINSERTION` (rewrites the
+  last insertion's undo record only — the document text is the container's
+  responsibility, matching upstream `ChangeLastUndoActionText`).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,

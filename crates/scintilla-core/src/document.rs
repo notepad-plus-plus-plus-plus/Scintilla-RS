@@ -556,7 +556,7 @@ impl Document {
         ));
     }
 
-    fn apply_delete_raw(&mut self, start: usize, end: usize) {
+    pub fn apply_delete_raw(&mut self, start: usize, end: usize) {
         let removed_bytes = self.text.slice_copy(start..end);
         // Line-structure bookkeeping runs on the original text: it needs the
         // terminator that follows the range and the byte before it.
@@ -1402,6 +1402,54 @@ impl Document {
             delta -= increment;
         }
         Some(pos)
+    }
+
+    /// Upstream `IsWhiteLine`: only spaces and tabs.
+    fn is_white_line(&self, line: usize) -> bool {
+        let start = self.line_start(line).unwrap_or(0);
+        let end = self.line_end_position(line).unwrap_or(start);
+        (start..end).all(|p| {
+            let b = self.byte_at(p);
+            b == b' ' || b == b'\t'
+        })
+    }
+
+    /// Upstream `ParaUp`: the start of the previous paragraph.
+    pub fn para_up(&self, pos: usize) -> usize {
+        let mut line = self.line_from_position(pos) as isize;
+        if self.line_start(line as usize).unwrap_or(0) == pos {
+            line -= 1;
+        }
+        while line >= 0 && self.is_white_line(line as usize) {
+            line -= 1;
+        }
+        while line >= 0 && !self.is_white_line(line as usize) {
+            line -= 1;
+        }
+        self.line_start((line + 1).max(0) as usize).unwrap_or(0)
+    }
+
+    /// Upstream `ParaDown`: the start of the next paragraph, or the document
+    /// end when the caret is in the last one.
+    pub fn para_down(&self, pos: usize) -> usize {
+        let mut line = self.line_from_position(pos);
+        let total = self.line_count();
+        while line < total && !self.is_white_line(line) {
+            line += 1;
+        }
+        while line < total && self.is_white_line(line) {
+            line += 1;
+        }
+        if line < total {
+            self.line_start(line).unwrap_or(self.len())
+        } else {
+            self.len()
+        }
+    }
+
+    /// Upstream `ChangeLastUndoActionText` for insertion steps.
+    pub fn change_last_undo_insertion(&mut self, bytes: &[u8]) -> bool {
+        self.undo.change_last_insertion(bytes)
     }
 
     /// The number of characters over `[start, end)` (upstream
