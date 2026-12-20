@@ -12,7 +12,7 @@ use crate::search::{
     compile_regex, default_word_chars, expand_replacement, find_backward, find_forward,
     find_option, is_word_byte, owned_captures,
 };
-use crate::selection::Selection;
+use crate::selection::{Selection, SelectionRange};
 
 /// Upstream code page for UTF-8 documents (`SC_CP_UTF8`).
 pub const CP_UTF8: u32 = 65001;
@@ -70,9 +70,15 @@ pub struct Editor {
     rectangular_selection_modifier: i32,
     /// `SCI_SETCHANGEHISTORY` value (`ChangeHistoryOption`).
     change_history_option: i32,
+    /// `SCI_SETOVERTYPE` flag: typed replacements overwrite the character at
+    /// the caret instead of inserting.
+    overtype: bool,
     /// True when the current dispatch already repositioned the main range
     /// (the tail edit shift then leaves it alone).
     main_repositioned: bool,
+    /// True when the current dispatch placed every range itself and the
+    /// tail must not shift any of them.
+    ranges_final: bool,
     /// Notifications drained from the document, awaiting the host.
     notifications: Vec<Modification>,
 }
@@ -100,7 +106,9 @@ impl Editor {
             virtual_space_options: 0,
             rectangular_selection_modifier: 0,
             change_history_option: 0,
+            overtype: false,
             main_repositioned: false,
+            ranges_final: false,
             notifications: Vec::new(),
         }
     }
@@ -363,17 +371,58 @@ impl Editor {
     // Editing through caret/selection
     // ------------------------------------------------------------------
 
-    /// Replaces the current selection with `bytes`, moving the caret to the
-    /// end of the inserted text (`SCI_REPLACESEL`).
+    /// Replaces the current selection with `bytes` (`SCI_REPLACESEL`).
+    /// Upstream `ReplaceSelection`: every selection is processed in reverse
+    /// document order; an empty selection in overtype mode deletes the
+    /// character at the caret first (never a line terminator), and each
+    /// selection ends as an empty range at the inserted text's end.
     pub fn replace_selection(&mut self, bytes: &[u8]) -> Result<(), DocError> {
-        let (s, e) = (self.selection_start(), self.selection_end());
-        self.doc.replace_range(
-            s..e,
-            std::str::from_utf8(bytes).map_err(|_| DocError::InvalidUtf8)?,
-        )?;
-        let caret = s + bytes.len();
-        self.set_caret_main(caret);
-        self.set_anchor_main(caret);
+        let text = std::str::from_utf8(bytes).map_err(|_| DocError::InvalidUtf8)?;
+        let mut ranges: Vec<SelectionRange> = (0..self.sel.count())
+            .map(|r| self.sel.range(r).unwrap())
+            .collect();
+        ranges.sort_by_key(|r| r.start());
+        let grouped = ranges.len() > 1 || ranges.iter().any(|r| !r.is_empty()) || self.overtype;
+        if grouped {
+            self.doc.begin_undo_action();
+        }
+        let mut placed: Vec<SelectionRange> = Vec::with_capacity(ranges.len());
+        for range in ranges.into_iter().rev() {
+            let insert_end = if range.is_empty() {
+                let pos = range.start();
+                if self.overtype && pos < self.doc.len() {
+                    let byte = self.doc.byte_at(pos);
+                    let at_line_end = byte == b'\r' || byte == b'\n';
+                    if !at_line_end {
+                        let after = self.doc.position_after(pos);
+                        self.doc.replace_range(pos..after, "")?;
+                    }
+                }
+                self.doc.insert_bytes(pos, bytes)?;
+                pos + text.len()
+            } else {
+                self.doc.replace_range(range.start()..range.end(), text)?;
+                range.start() + text.len()
+            };
+            // This edit sits before every already-placed range and shifts
+            // them by its net size (upstream: the synchronous notification
+            // moves the live ranges).
+            let net = text.len() as isize - range.start().abs_diff(range.end()) as isize;
+            if net != 0 {
+                for placed_range in &mut placed {
+                    placed_range.anchor = (placed_range.anchor as isize + net) as usize;
+                    placed_range.caret = (placed_range.caret as isize + net) as usize;
+                }
+            }
+            placed.push(SelectionRange::new(insert_end, insert_end));
+        }
+        placed.reverse();
+        self.sel.set_ranges(placed);
+        self.main_repositioned = true;
+        self.ranges_final = true;
+        if grouped {
+            self.doc.end_undo_action();
+        }
         Ok(())
     }
 
@@ -419,6 +468,7 @@ impl Editor {
         io: &mut MessageIO<'_>,
     ) -> isize {
         self.main_repositioned = false;
+        self.ranges_final = false;
         let result = self.send_inner(message, wparam, lparam, io);
         // Upstream `NotifyModified`: document edits move every selection
         // range by the `MoveForInsertDelete` rule. When the dispatched
@@ -432,7 +482,9 @@ impl Editor {
             let deletion = event.modification_type & modification_flags::DELETE_TEXT != 0;
             if insertion || deletion {
                 edits = true;
-                if self.main_repositioned {
+                if self.ranges_final {
+                    // The command placed every range itself.
+                } else if self.main_repositioned {
                     self.sel
                         .move_positions_excluding_main(insertion, event.position, event.length);
                 } else {
@@ -1344,6 +1396,13 @@ impl Editor {
                 self.move_selected_lines(1);
                 0
             }
+            // ---- Overtype ----------------------------------------------
+            SetOvertype => {
+                self.overtype = wparam != 0;
+                0
+            }
+            GetOvertype => self.overtype as isize,
+
             // ---- Change history ----------------------------------------
             // Upstream stores the full option on the editor and enables the
             // document log for the Enabled/Markers/Indicators bits.

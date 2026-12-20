@@ -113,6 +113,14 @@ bundled with Notepad++):
   bits (`Document::change_history_marks`) shift into the upstream history
   marker numbers 21..=24; the upstream reversion log is folded into the main
   log, which yields the same observable states for reachable flows.
+- Overtype and multi-caret typing: `SCI_SETOVERTYPE` / `SCI_GETOVERTYPE`
+  plus the upstream `ReplaceSelection` semantics — every selection is
+  processed in reverse document order, a non-empty selection is deleted
+  before the text is inserted, overtype replaces the character at the caret
+  (never a line terminator), each selection ends as an empty range at its
+  inserted text, and the whole operation is one undo step. `SCI_REPLACESEL`
+  with an empty replacement is a pure deletion, and zero-length edits take
+  no undo step (upstream skips them).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -136,13 +144,14 @@ bundled with Notepad++):
   verified.
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
-typing with multiple selections and rectangular selection geometry
-(the ranges shift with edits but commands operate on the main range),
-virtual space, indicator hover styles and stroke widths, annotation
+typing with multiple selections for the navigation and deletion commands
+(ReplaceSel types into every selection; movement still operates on the
+main range), rectangular selection geometry, virtual space, indicator
+hover styles and stroke widths, annotation
 rendering (storage is engine-side), Unicode case conversion beyond ASCII
 (non-ASCII bytes are left unchanged),
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
-to Lexilla-RS), overtype, DBCS encodings, and
+to Lexilla-RS), DBCS encodings, and
 the majority of the ~800 upstream messages.
 
 ## Design

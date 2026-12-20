@@ -206,6 +206,9 @@ pub enum Message {
     // ---- Change history -------------------------------------------------
     SetChangeHistory = 2780,
     GetChangeHistory = 2781,
+    // ---- Overtype -------------------------------------------------------
+    SetOvertype = 2186,
+    GetOvertype = 2187,
 }
 
 impl Message {
@@ -391,6 +394,8 @@ impl Message {
         Message::PositionRelativeCodeUnits,
         Message::SetChangeHistory,
         Message::GetChangeHistory,
+        Message::SetOvertype,
+        Message::GetOvertype,
     ];
 
     /// The upstream message number.
@@ -586,6 +591,8 @@ impl Message {
             Self::PositionRelativeCodeUnits => "SCI_POSITIONRELATIVECODEUNITS",
             Self::SetChangeHistory => "SCI_SETCHANGEHISTORY",
             Self::GetChangeHistory => "SCI_GETCHANGEHISTORY",
+            Self::SetOvertype => "SCI_SETOVERTYPE",
+            Self::GetOvertype => "SCI_GETOVERTYPE",
         }
     }
 }

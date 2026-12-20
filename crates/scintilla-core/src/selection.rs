@@ -154,6 +154,18 @@ impl Selection {
         range.caret = caret;
     }
 
+    /// Replaces all ranges, keeping the main index valid (upstream
+    /// `SetRanges`).
+    pub fn set_ranges(&mut self, ranges: Vec<SelectionRange>) {
+        if ranges.is_empty() {
+            return;
+        }
+        self.ranges = ranges;
+        if self.main >= self.ranges.len() {
+            self.main = self.ranges.len() - 1;
+        }
+    }
+
     /// Collapses to a single range and makes it main (upstream
     /// `SetSelection`).
     pub fn set_selection(&mut self, anchor: usize, caret: usize) {
