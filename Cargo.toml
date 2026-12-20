@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/scintilla-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Notepad++++ contributors"]
+repository = "https://github.com/notepad-plus-plus-plus-plus/Scintilla-RS"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
