@@ -1128,6 +1128,228 @@ impl Document {
     // Folding and line state
     // ------------------------------------------------------------------
 
+    /// Upstream `NextTab`: the column after the next tab stop.
+    pub fn next_tab(column: isize, tab_size: isize) -> isize {
+        ((column / tab_size) + 1) * tab_size
+    }
+
+    /// Upstream `PreviousTab`: the column of the previous tab stop.
+    pub fn previous_tab(column: isize, tab_size: isize) -> isize {
+        if column > 0 {
+            ((column - 1) / tab_size) * tab_size
+        } else {
+            0
+        }
+    }
+
+    /// Upstream `CreateIndentation`: tabs while `indent` fits and the host
+    /// allows tabs, then the remaining spaces.
+    pub fn create_indentation(indent: isize, tab_size: usize, insert_spaces: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut rest = indent.max(0);
+        if !insert_spaces {
+            while rest >= tab_size as isize {
+                out.push(b'\t');
+                rest -= tab_size as isize;
+            }
+        }
+        while rest > 0 {
+            out.push(b' ');
+            rest -= 1;
+        }
+        out
+    }
+
+    /// Upstream `Document::GetColumn`: the display column of `pos` within
+    /// its line, with tabs advancing to the next tab stop. Byte-level:
+    /// every non-tab byte counts as one column (multi-byte sequences count
+    /// per byte in this engine).
+    pub fn get_column(&self, pos: usize, tab_size: usize) -> isize {
+        let pos = pos.min(self.len());
+        let line = self.line_from_position(pos);
+        let start = self.line_start(line).unwrap_or_default();
+        let mut column = 0isize;
+        for i in start..pos {
+            let ch = self.byte_at(i);
+            if ch == b'\t' {
+                column = Self::next_tab(column, tab_size as isize);
+            } else if ch == b'\n' || ch == b'\r' {
+                return column;
+            } else {
+                column += 1;
+            }
+        }
+        column
+    }
+
+    /// Upstream `Document::GetLineIndentation`: the indent width of `line`
+    /// in columns (spaces count one, tabs to the next tab stop).
+    pub fn line_indentation(&self, line: usize, tab_size: usize) -> isize {
+        let mut indent = 0isize;
+        let start = self.line_start(line).unwrap_or_default();
+        for i in start..self.len() {
+            let ch = self.byte_at(i);
+            if ch == b' ' {
+                indent += 1;
+            } else if ch == b'\t' {
+                indent = Self::next_tab(indent, tab_size as isize);
+            } else {
+                return indent;
+            }
+        }
+        indent
+    }
+
+    /// Upstream `Document::GetLineIndentPosition`: the first non-space byte
+    /// of `line`.
+    pub fn line_indent_position(&self, line: usize) -> usize {
+        let mut pos = self.line_start(line).unwrap_or_default();
+        while pos < self.len() {
+            match self.byte_at(pos) {
+                b' ' | b'\t' => pos += 1,
+                _ => break,
+            }
+        }
+        pos
+    }
+
+    /// Upstream `Document::SetLineIndentation`: replaces the leading
+    /// whitespace of `line` with the generated indent text, returning the
+    /// position after it.
+    pub fn set_line_indentation(
+        &mut self,
+        line: usize,
+        indent: isize,
+        tab_size: usize,
+        use_tabs: bool,
+    ) -> Result<usize, Error> {
+        let indent_of_line = self.line_indentation(line, tab_size);
+        let indent = indent.max(0);
+        if indent != indent_of_line {
+            let text = Self::create_indentation(indent, tab_size, !use_tabs);
+            let line_start = self.line_start(line).unwrap_or_default();
+            let indent_pos = self.line_indent_position(line);
+            self.begin_undo_action();
+            self.replace_range(line_start..indent_pos, "")?;
+            self.insert_bytes(line_start, &text)?;
+            self.end_undo_action();
+            return Ok(line_start + text.len());
+        }
+        Ok(self.line_indent_position(line))
+    }
+
+    /// Upstream `Document::Indent`: indents or dedents each line in
+    /// `line_top..=line_bottom` by one indent step.
+    pub fn indent_lines(
+        &mut self,
+        forwards: bool,
+        line_bottom: isize,
+        line_top: isize,
+        tab_size: usize,
+        indent_size: usize,
+        use_tabs: bool,
+    ) -> Result<(), Error> {
+        let mut line = line_bottom;
+        while line >= line_top {
+            let line_u = line.max(0) as usize;
+            if line_u < self.line_count() {
+                let indent_of_line = self.line_indentation(line_u, tab_size);
+                if forwards {
+                    if self.line_start(line_u).unwrap_or_default()
+                        < self.line_end_position(line_u).unwrap_or_default()
+                    {
+                        self.set_line_indentation(
+                            line_u,
+                            indent_of_line + indent_size as isize,
+                            tab_size,
+                            use_tabs,
+                        )?;
+                    }
+                } else {
+                    self.set_line_indentation(
+                        line_u,
+                        indent_of_line - indent_size as isize,
+                        tab_size,
+                        use_tabs,
+                    )?;
+                }
+            }
+            line -= 1;
+        }
+        Ok(())
+    }
+
+    /// Upstream `Document::FindColumn`: the byte position of `column`
+    /// within `line`, expanding tabs.
+    pub fn find_column(&self, line: usize, column: isize, tab_size: usize) -> usize {
+        let mut position = self.line_start(line).unwrap_or_default();
+        // Walk at most to the next line start; the terminator itself stops
+        // the walk like upstream `cb.LineEnd`.
+        let end = self.line_start(line + 1).unwrap_or(self.len());
+        let mut current = 0isize;
+        while current < column && position < end {
+            let ch = self.byte_at(position);
+            if ch == b'\n' || ch == b'\r' {
+                return position;
+            }
+            if ch == b'\t' {
+                current = Self::next_tab(current, tab_size as isize);
+                if current > column {
+                    return position;
+                }
+                position += 1;
+            } else {
+                current += 1;
+                position += 1;
+            }
+        }
+        position
+    }
+
+    /// Upstream `Document::ExtendWordSelect` behind `WordStartPosition` /
+    /// `WordEndPosition`: walks from `pos` in `delta` direction while the
+    /// word character class stays the same. `only_word_characters`
+    /// (upstream `lParam != 0`) starts from the word class and stops at the
+    /// first non-word byte; otherwise the class of the byte at `pos`
+    /// governs. Byte-level: two classes (word per `word_chars`, other).
+    pub fn extend_word_select(
+        &self,
+        mut pos: usize,
+        delta: isize,
+        only_word_characters: bool,
+        word_chars: &[bool; 256],
+    ) -> usize {
+        let class_of = |b: u8| crate::search::is_word_byte(b, word_chars);
+        if delta < 0 {
+            let cc_start = if only_word_characters {
+                true
+            } else if pos > 0 {
+                class_of(self.byte_at(pos - 1))
+            } else {
+                true
+            };
+            while pos > 0 {
+                if class_of(self.byte_at(pos - 1)) != cc_start {
+                    break;
+                }
+                pos -= 1;
+            }
+        } else {
+            let cc_start = if only_word_characters {
+                true
+            } else {
+                class_of(self.byte_at(pos))
+            };
+            while pos < self.len() {
+                if class_of(self.byte_at(pos)) != cc_start {
+                    break;
+                }
+                pos += 1;
+            }
+        }
+        pos
+    }
+
     /// Drains queued `SCN_NEEDSHOWN` touches.
     pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
         std::mem::take(&mut self.pending_need_shown)

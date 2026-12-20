@@ -214,6 +214,22 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Indentation and editing commands: `SCI_GETCOLUMN` (tab-stop arithmetic),
+  `SCI_GETLINEINDENTATION`/`SETLINEINDENTATION`/`GETLINEINDENTPOSITION`
+  (upstream `Document::` indentation semantics with
+  `CreateIndentation`-style tab/space generation), `SCI_SETINDENT` (0 means
+  the tab size), `SCI_SETUSETABS`, `SCI_SETTABINDENTS`,
+  `SCI_SETBACKSPACEUNINDENTS`, `SCI_TAB`/`SCI_BACKTAB` (upstream
+  `Editor::Indent`: a caret inside the indent shifts the line one step when
+  `tabIndents` is set, otherwise a tab byte or spaces to the next tab stop;
+  multi-line selections indent every covered line), `SCI_LINEINDENT` /
+  `SCI_LINEDEDENT`, `SCI_NEWLINE` (clears the selection, inserts the line
+  terminator), `SCI_WORDSTARTPOSITION`/`SCI_WORDENDPOSITION` (upstream
+  `ExtendWordSelect`, byte-level two-class approximation),
+  `SCI_FINDCOLUMN`, the edge line state (`SCI_SETEDGECOLUMN`/`MODE`/
+  `COLOUR` and `SCI_GETMULTIEDGECOLUMN`, with `SCI_MULTIEDGEADDLINE` now
+  storing upstream's line/column parameter order), and
+  `SCI_GETBACKSPACEUNINDENTS`.
 - Struct-based messages via a little-endian wire format (`structs.rs`,
   documented as the transcodable upstream C layout): `SCI_GETTEXTRANGE`
   (2162) / `SCI_GETTEXTRANGEFULL` (2039) copy `[cpMin, cpMax)` text to the

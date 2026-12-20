@@ -101,6 +101,18 @@ pub struct Editor {
     mouse_wheel_captures: bool,
     /// `SCI_SETTABDRAWMODE` value (view draw mode; stored).
     tab_draw_mode: i32,
+    /// `SCI_SETINDENT` value (0 means the tab size, like upstream).
+    indent: usize,
+    /// `SCI_SETUSETABS` flag (upstream `Document::useTabs`, default true).
+    use_tabs: bool,
+    /// `SCI_SETTABINDENTS` flag (upstream `tabIndents`, default false).
+    tab_indents: bool,
+    /// `SCI_SETBACKSPACEUNINDENTS` flag (upstream `backspaceUnindents`).
+    backspace_unindents: bool,
+    /// Edge line state: column, mode, colour (`SCI_SETEDGECOLUMN` family).
+    edge_column: isize,
+    edge_mode: i32,
+    edge_colour: u32,
     /// `SCI_SETDEFAULTFOLDDISPLAYTEXT` bytes.
     default_fold_display_text: Vec<u8>,
     /// Queued `SCN_NEEDSHOWN` events: (first line, line count).
@@ -152,6 +164,13 @@ impl Editor {
             multi_edges: Vec::new(),
             mouse_wheel_captures: true,
             tab_draw_mode: 0,
+            indent: 0,
+            use_tabs: true,
+            tab_indents: false,
+            backspace_unindents: false,
+            edge_column: 0,
+            edge_mode: 0,
+            edge_colour: 0,
             default_fold_display_text: Vec::new(),
             need_shown: Vec::new(),
             main_repositioned: false,
@@ -702,6 +721,160 @@ impl Editor {
         self.sel.set_ranges(new_ranges);
         self.main_repositioned = true;
         self.automatic_fold_show();
+    }
+
+    /// The document's line terminator as bytes (upstream `EOLString`).
+    fn eol_bytes(&self) -> Vec<u8> {
+        match self.doc.eol_mode() {
+            EolMode::Crlf => b"\r\n".to_vec(),
+            EolMode::Cr => b"\r".to_vec(),
+            EolMode::Lf => b"\n".to_vec(),
+        }
+    }
+
+    /// Upstream `Editor::Indent`: the core of `SCI_TAB`/`SCI_BACKTAB` (for
+    /// a single-line selection) and `SCI_LINEINDENT`/`SCI_LINEDEDENT` (for
+    /// multi-line selections and the explicit line modes).
+    fn indent_command(&mut self, forwards: bool, line_indent: bool) {
+        let ranges = self.sel_ranges();
+        self.doc.begin_undo_action();
+        let mut new_ranges: Vec<SelectionRange> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            let line_of_anchor = self.doc.line_from_position(range.anchor);
+            let caret = range.caret;
+            let line_current = self.doc.line_from_position(caret);
+            let tab = self.tab_width as isize;
+            let step = self.indent_size() as isize;
+            if line_of_anchor == line_current && !line_indent {
+                if forwards {
+                    if !range.is_empty() {
+                        let _ = self.doc.replace_range(range.start()..range.end(), "");
+                    }
+                    let caret = range.start();
+                    let indentation = self.doc.line_indentation(line_current, self.tab_width);
+                    let column = self.doc.get_column(caret, self.tab_width);
+                    if column <= indentation && self.tab_indents {
+                        // Inside the initial whitespace: outdent one step.
+                        let target = indentation + step - (indentation % step);
+                        let pos = self
+                            .doc
+                            .set_line_indentation(
+                                line_current,
+                                target,
+                                self.tab_width,
+                                self.use_tabs,
+                            )
+                            .unwrap_or(caret);
+                        new_ranges.push(SelectionRange::new(pos, pos));
+                    } else if self.use_tabs {
+                        let _ = self.doc.insert_bytes(caret, b"\t");
+                        new_ranges.push(SelectionRange::new(caret + 1, caret + 1));
+                    } else {
+                        let num_spaces = self.tab_width - ((column as usize) % self.tab_width);
+                        let padding = vec![b' '; num_spaces];
+                        let _ = self.doc.insert_bytes(caret, &padding);
+                        new_ranges
+                            .push(SelectionRange::new(caret + num_spaces, caret + num_spaces));
+                    }
+                } else {
+                    let indentation = self.doc.line_indentation(line_current, self.tab_width);
+                    let column = self.doc.get_column(caret, self.tab_width);
+                    if column <= indentation && self.tab_indents {
+                        let pos = self
+                            .doc
+                            .set_line_indentation(
+                                line_current,
+                                indentation - step,
+                                self.tab_width,
+                                self.use_tabs,
+                            )
+                            .unwrap_or(caret);
+                        new_ranges.push(SelectionRange::new(pos, pos));
+                    } else {
+                        // Back to the previous tab stop column.
+                        let new_column = (((column - 1) / tab) * tab).max(0);
+                        let mut new_pos = caret;
+                        while new_pos > 0
+                            && self.doc.get_column(new_pos - 1, self.tab_width) >= new_column
+                            && self.doc.get_column(new_pos, self.tab_width) > new_column
+                        {
+                            new_pos -= 1;
+                        }
+                        new_ranges.push(SelectionRange::new(new_pos, new_pos));
+                    }
+                }
+            } else {
+                // Multi-line selection or the explicit line commands:
+                // indent / dedent the covered lines, then rebuild the
+                // selection like upstream.
+                let anchor_pos_on_line =
+                    range.anchor - self.doc.line_start(line_of_anchor).unwrap_or_default();
+                let current_pos_on_line =
+                    caret - self.doc.line_start(line_current).unwrap_or_default();
+                let line_top = line_of_anchor.min(line_current);
+                let mut line_bottom = line_of_anchor.max(line_current);
+                if line_bottom > 0
+                    && (self.doc.line_start(line_bottom).unwrap_or_default() == range.anchor
+                        || self.doc.line_start(line_bottom).unwrap_or_default() == caret)
+                {
+                    line_bottom -= 1;
+                }
+                let _ = self.doc.indent_lines(
+                    forwards,
+                    line_bottom as isize,
+                    line_top as isize,
+                    self.tab_width,
+                    self.indent_size(),
+                    self.use_tabs,
+                );
+                if line_of_anchor < line_current {
+                    let (caret_pos, anchor_pos) = if current_pos_on_line == 0 {
+                        (
+                            self.doc.line_start(line_current).unwrap_or_default(),
+                            self.doc.line_start(line_of_anchor).unwrap_or_default(),
+                        )
+                    } else {
+                        (
+                            self.doc.line_start(line_current + 1).unwrap_or_default(),
+                            self.doc.line_start(line_of_anchor).unwrap_or_default(),
+                        )
+                    };
+                    new_ranges.push(SelectionRange::new(anchor_pos, caret_pos));
+                } else {
+                    let (caret_pos, anchor_pos) = if anchor_pos_on_line == 0 {
+                        (
+                            self.doc.line_start(line_current).unwrap_or_default(),
+                            self.doc.line_start(line_of_anchor).unwrap_or_default(),
+                        )
+                    } else {
+                        (
+                            self.doc.line_start(line_current).unwrap_or_default(),
+                            self.doc.line_start(line_of_anchor + 1).unwrap_or_default(),
+                        )
+                    };
+                    new_ranges.push(SelectionRange::new(anchor_pos, caret_pos));
+                }
+            }
+        }
+        self.sel.set_ranges(new_ranges);
+        self.main_repositioned = true;
+        self.doc.end_undo_action();
+    }
+
+    /// A line-number parameter clamped to the document (`SCI_GETLINE*`
+    /// messages pass line indices, not positions).
+    fn line_param(&self, wparam: usize) -> usize {
+        wparam.min(self.doc.line_count().saturating_sub(1))
+    }
+
+    /// The effective indent step (`SCI_GETINDENT` 0 means the tab size,
+    /// like upstream `Document::IndentSize`).
+    fn indent_size(&self) -> usize {
+        if self.indent == 0 {
+            self.tab_width
+        } else {
+            self.indent
+        }
     }
 
     /// `SC_AUTOMATICFOLD_SHOW`: the caret entering a hidden line reveals it
@@ -1307,6 +1480,114 @@ impl Editor {
                 }
             }
 
+            // ---- Indentation and editing commands -------------------------
+            SetIndent => {
+                self.indent = wparam.min(1024);
+                0
+            }
+            GetIndent => self.indent as isize,
+            SetUseTabs => {
+                self.use_tabs = wparam != 0;
+                0
+            }
+            GetUseTabs => self.use_tabs as isize,
+            SetTabIndents => {
+                self.tab_indents = wparam != 0;
+                0
+            }
+            GetTabIndents => self.tab_indents as isize,
+            SetBackSpaceUnIndents => {
+                self.backspace_unindents = wparam != 0;
+                0
+            }
+            GetBackSpaceUnIndents => self.backspace_unindents as isize,
+            SetLineIndentation => {
+                let line = self.line_param(wparam);
+                match self
+                    .doc
+                    .set_line_indentation(line, lparam, self.tab_width, self.use_tabs)
+                {
+                    Ok(pos) => pos as isize,
+                    Err(_) => -1,
+                }
+            }
+            GetLineIndentation => {
+                let line = self.line_param(wparam);
+                self.doc.line_indentation(line, self.tab_width)
+            }
+            GetLineIndentPosition => {
+                let line = self.line_param(wparam);
+                self.doc.line_indent_position(line) as isize
+            }
+            GetColumn => {
+                let pos = self.clamp_pos(wparam as isize);
+                self.doc.get_column(pos, self.tab_width)
+            }
+            FindColumn => {
+                let line = self.line_param(wparam);
+                self.doc.find_column(line, lparam, self.tab_width) as isize
+            }
+            WordStartPosition => {
+                let words = self.word_chars();
+                self.doc.extend_word_select(
+                    self.clamp_pos(wparam as isize),
+                    -1,
+                    lparam != 0,
+                    &words,
+                ) as isize
+            }
+            WordEndPosition => {
+                let words = self.word_chars();
+                self.doc
+                    .extend_word_select(self.clamp_pos(wparam as isize), 1, lparam != 0, &words)
+                    as isize
+            }
+            Tab => {
+                self.indent_command(true, false);
+                0
+            }
+            LineIndent => {
+                self.indent_command(true, true);
+                0
+            }
+            BackTab => {
+                self.indent_command(false, false);
+                0
+            }
+            LineDedent => {
+                self.indent_command(false, true);
+                0
+            }
+            NewLine => {
+                // Upstream `Editor::NewLine`: clear the selection, then
+                // insert the line terminator at the caret.
+                let eol = self.eol_bytes();
+                let _ = self.replace_selection(&eol);
+                0
+            }
+            GetEdgeColumn => self.edge_column,
+            SetEdgeColumn => {
+                self.edge_column = wparam as isize;
+                0
+            }
+            GetEdgeMode => self.edge_mode as isize,
+            SetEdgeMode => {
+                self.edge_mode = wparam as i32;
+                0
+            }
+            GetEdgeColour => self.edge_colour as isize,
+            SetEdgeColour => {
+                self.edge_colour = wparam as u32;
+                0
+            }
+            GetMultiEdgeColumn => {
+                // Upstream: the column registered for that line, or -1.
+                self.multi_edges
+                    .iter()
+                    .find(|(line, _)| *line == wparam as isize)
+                    .map_or(-1, |(_, column)| *column as isize)
+            }
+
             // ---- Indicators, edges, misc view state ----------------------
             IndicSetHoverStyle => {
                 self.doc
@@ -1356,7 +1637,7 @@ impl Editor {
             }
             GetIdleStyling => self.idle_styling as isize,
             MultiEdgeAddLine => {
-                self.multi_edges.push((lparam, wparam as i32));
+                self.multi_edges.push((wparam as isize, lparam as i32));
                 0
             }
             MultiEdgeClearAll => {
