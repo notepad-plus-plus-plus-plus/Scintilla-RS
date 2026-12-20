@@ -268,6 +268,86 @@ impl Editor {
         }
     }
 
+    /// The word/line deletion commands (upstream `DeletionCommandOrSimilar`,
+    /// Editor.cxx ~3860).
+    fn deletion_command(&mut self, command: DeletionCommand) {
+        let leftwards = matches!(
+            command,
+            DeletionCommand::WordLeft | DeletionCommand::LineLeft
+        );
+        // Without additional selection typing the additional ranges are
+        // dropped first and only the main selection is edited.
+        if !self.additional_selection_typing && self.sel.count() > 1 {
+            let main = self.sel.range_main();
+            self.sel.set_selection(main.anchor, main.caret);
+        }
+        let grouped = self.sel.count() > 1 || !leftwards;
+        if grouped {
+            self.doc.begin_undo_action();
+        }
+        let mut ranges: Vec<SelectionRange> = (0..self.sel.count())
+            .map(|r| self.sel.range(r).unwrap())
+            .collect();
+        for i in 0..ranges.len() {
+            let caret = ranges[i].caret;
+            let line = self.doc.line_from_position(caret);
+            let (start, end) = match command {
+                DeletionCommand::WordLeft => {
+                    (self.navigation_position(NavCommand::WordLeft, caret), caret)
+                }
+                DeletionCommand::WordRight => (
+                    caret,
+                    self.navigation_position(NavCommand::WordRight, caret),
+                ),
+                DeletionCommand::WordRightEnd => (
+                    caret,
+                    self.navigation_position(NavCommand::WordRightEnd, caret),
+                ),
+                DeletionCommand::LineLeft => (self.doc.line_start(line).unwrap_or(0), caret),
+                DeletionCommand::LineRight => {
+                    (caret, self.doc.line_end_position(line).unwrap_or(caret))
+                }
+                DeletionCommand::Line => {
+                    // Delete every line the range touches.
+                    let end_line = self.doc.line_from_position(ranges[i].end());
+                    let from = self.doc.line_start(line).unwrap_or(0);
+                    let to = if end_line + 1 < self.doc.line_count() {
+                        self.doc.line_start(end_line + 1).unwrap_or(self.doc.len())
+                    } else {
+                        self.doc.len()
+                    };
+                    (from, to)
+                }
+            };
+            if start < end && self.doc.delete_range(start..end).is_ok() {
+                // This edit is before every remaining range; shift them
+                // by its net size.
+                let net = (end - start) as isize;
+                for later in ranges[i + 1..].iter_mut() {
+                    later.anchor = if later.anchor >= end {
+                        later.anchor - net as usize
+                    } else {
+                        later.anchor.min(start)
+                    };
+                    later.caret = if later.caret >= end {
+                        later.caret - net as usize
+                    } else {
+                        later.caret.min(start)
+                    };
+                }
+            }
+            // The caret lands at the deletion start.
+            ranges[i] = SelectionRange::new(start, start);
+        }
+        self.sel.set_ranges(ranges);
+        self.main_repositioned = true;
+        self.ranges_final = true;
+        self.sel.remove_duplicates();
+        if grouped {
+            self.doc.end_undo_action();
+        }
+    }
+
     /// The selected-line block for line operations (upstream `MoveSelectedLines`
     /// pre-processing): the block starts at its first line's beginning and ends
     /// at the beginning of the following line; `append_eol` is set when the
@@ -669,6 +749,8 @@ impl Editor {
                 if let Ok(text) = std::str::from_utf8(bytes) {
                     let _ = self.doc.set_text(text);
                 }
+                // Upstream `SetText` leaves one empty selection at position 0.
+                self.set_sel_raw(0, 0);
                 0
             }
             GetText => {
@@ -1125,47 +1207,29 @@ impl Editor {
 
             // ---- Word and line deletion -------------------------------
             DelWordLeft => {
-                let caret = self.sel.caret();
-                let start = self.navigation_position(NavCommand::WordLeft, caret);
-                let _ = self.doc.delete_range(start..caret);
-                self.set_sel_raw(start, start);
+                self.deletion_command(DeletionCommand::WordLeft);
                 0
             }
             DelWordRight => {
-                let caret = self.sel.caret();
-                let end = self.navigation_position(NavCommand::WordRight, caret);
-                let _ = self.doc.delete_range(caret..end);
-                self.set_sel_raw(caret, caret);
+                self.deletion_command(DeletionCommand::WordRight);
+                0
+            }
+            DelWordRightEnd => {
+                self.deletion_command(DeletionCommand::WordRightEnd);
                 0
             }
             DelLineLeft => {
-                let caret = self.sel.caret();
-                let line = self.doc.line_from_position(caret);
-                let start = self.doc.position_from_line(line);
-                let _ = self.doc.delete_range(start..caret);
-                self.set_sel_raw(start, start);
+                self.deletion_command(DeletionCommand::LineLeft);
                 0
             }
             DelLineRight => {
-                let caret = self.sel.caret();
-                let line = self.doc.line_from_position(caret);
-                let end = self.doc.line_end_position(line).unwrap_or(caret);
-                let _ = self.doc.delete_range(caret..end);
-                self.set_sel_raw(caret, caret);
+                self.deletion_command(DeletionCommand::LineRight);
                 0
             }
 
             // ---- Line commands ----------------------------------------
             LineDelete => {
-                let line = self.doc.line_from_position(self.sel.caret());
-                let start = self.doc.line_start(line).unwrap_or(0);
-                let next_start = if line + 1 < self.doc.line_count() {
-                    self.doc.line_start(line + 1).unwrap_or(self.doc.len())
-                } else {
-                    self.doc.len()
-                };
-                let _ = self.doc.delete_range(start..next_start);
-                self.set_sel_raw(start, start);
+                self.deletion_command(DeletionCommand::Line);
                 0
             }
             LineTranspose => {
@@ -1668,6 +1732,16 @@ impl Editor {
 
 /// Navigation commands shared by movement messages (`PositionMove` upstream).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeletionCommand {
+    WordLeft,
+    WordRight,
+    WordRightEnd,
+    LineLeft,
+    LineRight,
+    Line,
+}
+
+#[derive(Clone, Copy)]
 enum NavCommand {
     CharLeft,
     CharRight,

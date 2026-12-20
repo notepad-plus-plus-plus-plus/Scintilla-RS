@@ -137,6 +137,15 @@ bundled with Notepad++):
   independently, extend variants keep their own anchor. Vertical movement
   keeps the byte column clamped to the destination line's end (upstream
   keeps the pixel column, which is view state).
+- Deletion commands on every selection: `SCI_DELWORDLEFT` / `SCI_DELWORDRIGHT`
+  / `SCI_DELWORDRIGHTEND` (2518) / `SCI_DELLINELEFT` / `SCI_DELLINERIGHT` /
+  `SCI_LINEDELETE` apply per range like upstream
+  `DeletionCommandOrSimilar` — with `SCI_SETADDITIONALSELECTIONTYPING` on,
+  each caret deletes its own word/line (later ranges shift by each edit,
+  duplicates removed, one undo step); with it off, the additional ranges are
+  dropped first. `SCI_LINEDELETE` deletes every line a range touches.
+  `SCI_SETTEXT` now leaves one empty selection at position 0 like upstream
+  `SetText` (previously a stale anchor survived).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
