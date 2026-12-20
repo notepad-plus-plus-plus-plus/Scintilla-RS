@@ -180,6 +180,94 @@ impl Editor {
         self.sel.set_anchor(anchor);
     }
 
+    /// The word (or run) boundaries around `caret` (upstream
+    /// `ExtendWordSelect` used by `MultipleSelectAdd`): a caret inside or at
+    /// the edge of a word expands to the word, other characters expand to
+    /// their class run.
+    fn word_boundaries_at(&self, caret: usize) -> (usize, usize) {
+        let table = self.word_chars();
+        let len = self.doc.len();
+        let class = |pos: usize| -> u8 {
+            let b = self.doc.byte_at(pos);
+            if table[b as usize] {
+                0
+            } else if b == b' ' || b == b'\t' {
+                1
+            } else {
+                2
+            }
+        };
+        if caret >= len {
+            return (caret, caret);
+        }
+        let cls = class(caret);
+        let on_word = cls == 0 || (caret > 0 && class(caret - 1) == 0);
+        let target = if on_word { 0 } else { cls };
+        let mut start = caret;
+        while start > 0 && class(start - 1) == target {
+            start -= 1;
+        }
+        let mut end = caret;
+        while end < len && class(end) == target {
+            end += 1;
+        }
+        (start, end)
+    }
+
+    /// Upstream `MultipleSelectAdd`: with an empty selection (or when
+    /// multiple selection is off) the word at the caret becomes the main
+    /// selection; otherwise the main selection's text is searched in the
+    /// target range excluding the selection (after it, then before it), and
+    /// each match is added as the new main selection.
+    fn multiple_select_add(&mut self, each: bool) {
+        let main = self.sel.range_main();
+        if main.is_empty() || !self.multiple_selection {
+            let (start, end) = self.word_boundaries_at(main.caret);
+            self.set_sel_raw(start, end);
+            return;
+        }
+        let selected = self
+            .doc
+            .slice_copy(main.start()..main.end())
+            .unwrap_or_default();
+        if selected.is_empty() {
+            return;
+        }
+        let target_start = self.target_start.min(self.target_end);
+        let target_end = self.target_start.max(self.target_end);
+        let mut search_ranges: Vec<(usize, usize)> = Vec::new();
+        let after_end = main.end().min(target_end);
+        if main.end() < target_end {
+            search_ranges.push((after_end, target_end));
+        }
+        if target_start < main.start() {
+            search_ranges.push((target_start, main.start()));
+        }
+        let word_chars = self.word_chars();
+        let flags = self.search_flags;
+        for (from, to) in search_ranges {
+            let mut search_start = from;
+            loop {
+                let region = self.doc.slice_copy(search_start..to).unwrap_or_default();
+                let found =
+                    match crate::search::find_forward(&region, 0, &selected, flags, &word_chars) {
+                        Ok(Some(m)) => Some((search_start + m.start, search_start + m.end)),
+                        _ => None,
+                    };
+                match found {
+                    Some((pos, end)) => {
+                        self.sel.add_selection(pos, end);
+                        if !each {
+                            return;
+                        }
+                        search_start = end;
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+
     /// The selected-line block for line operations (upstream `MoveSelectedLines`
     /// pre-processing): the block starts at its first line's beginning and ends
     /// at the beginning of the following line; `append_eol` is set when the
@@ -1402,6 +1490,17 @@ impl Editor {
                 0
             }
             GetOvertype => self.overtype as isize,
+
+            // ---- Multiple selection search ------------------------------
+            MultipleSelectAddNext => {
+                self.multiple_select_add(false);
+                0
+            }
+            MultipleSelectAddEach => {
+                self.multiple_select_add(true);
+                0
+            }
+            CountCharacters => self.doc.count_characters(wparam, lparam.max(0) as usize) as isize,
 
             // ---- Change history ----------------------------------------
             // Upstream stores the full option on the editor and enables the

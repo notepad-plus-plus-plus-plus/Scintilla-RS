@@ -1404,6 +1404,20 @@ impl Document {
         Some(pos)
     }
 
+    /// The number of characters over `[start, end)` (upstream
+    /// `CountCharacters`); ends snap to character boundaries.
+    pub fn count_characters(&self, start: usize, end: usize) -> usize {
+        let start = self.char_floor(start.min(self.len()));
+        let end = self.char_ceil(end.min(self.len()));
+        let mut count = 0usize;
+        let mut i = start;
+        while i < end {
+            i += self.char_width_at(i);
+            count += 1;
+        }
+        count
+    }
+
     // ------------------------------------------------------------------
     // Notifications
     // ------------------------------------------------------------------

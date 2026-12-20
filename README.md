@@ -121,6 +121,15 @@ bundled with Notepad++):
   inserted text, and the whole operation is one undo step. `SCI_REPLACESEL`
   with an empty replacement is a pure deletion, and zero-length edits take
   no undo step (upstream skips them).
+- Multi-selection search: `SCI_MULTIPLESELECTADDNEXT` /
+  `SCI_MULTIPLESELECTADDEACH` (upstream `MultipleSelectAdd`) — with an empty
+  selection or multiple selection off, the word at the caret becomes the
+  main selection; otherwise the main selection's text is searched in the
+  target range excluding the selection (after it, then before it) with the
+  current search flags, each match added as the new main selection, and an
+  overlapping addition trims to an empty caret like upstream
+  `TrimSelection`. Also `SCI_COUNTCHARACTERS` (decoded characters, ends
+  snapped to boundaries).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,

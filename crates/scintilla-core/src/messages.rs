@@ -209,6 +209,10 @@ pub enum Message {
     // ---- Overtype -------------------------------------------------------
     SetOvertype = 2186,
     GetOvertype = 2187,
+    // ---- Multiple selection search --------------------------------------
+    MultipleSelectAddNext = 2688,
+    MultipleSelectAddEach = 2689,
+    CountCharacters = 2633,
 }
 
 impl Message {
@@ -396,6 +400,9 @@ impl Message {
         Message::GetChangeHistory,
         Message::SetOvertype,
         Message::GetOvertype,
+        Message::MultipleSelectAddNext,
+        Message::MultipleSelectAddEach,
+        Message::CountCharacters,
     ];
 
     /// The upstream message number.
@@ -593,6 +600,9 @@ impl Message {
             Self::GetChangeHistory => "SCI_GETCHANGEHISTORY",
             Self::SetOvertype => "SCI_SETOVERTYPE",
             Self::GetOvertype => "SCI_GETOVERTYPE",
+            Self::MultipleSelectAddNext => "SCI_MULTIPLESELECTADDNEXT",
+            Self::MultipleSelectAddEach => "SCI_MULTIPLESELECTADDEACH",
+            Self::CountCharacters => "SCI_COUNTCHARACTERS",
         }
     }
 }
