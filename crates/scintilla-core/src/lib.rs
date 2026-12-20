@@ -1,0 +1,28 @@
+#![forbid(unsafe_code)]
+
+//! Scintilla-RS: a safe-Rust editing component speaking the Scintilla
+//! message interface.
+//!
+//! The crate is platform independent: no filesystem, no threads, no GUI.
+//! Hosts own storage on disk and drive the engine through [`Editor::dispatch`]
+//! or the typed document API.
+//!
+//! - [`document`] — UTF-8 document model with line indexing and styling.
+//! - [`undo`] — undo history with grouping, coalescing, and save points.
+//! - [`search`] — literal and regex search with upstream `SCFIND_*` flags.
+//! - [`messages`] — the `SCI_*` message enum with upstream message numbers.
+//! - [`editor`] — caret, selection, target range, and message dispatch.
+//! - [`gapvec`] — the gap buffer primitive used for text and style storage.
+
+pub mod document;
+pub mod editor;
+pub mod gapvec;
+pub mod messages;
+pub mod search;
+pub mod undo;
+
+pub use document::{Document, EolMode, Error};
+pub use editor::{CP_UTF8, Editor, MessageIO};
+pub use messages::Message;
+pub use search::find_option;
+pub use undo::{Step, UndoStack};

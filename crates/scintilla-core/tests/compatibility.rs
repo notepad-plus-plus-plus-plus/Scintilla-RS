@@ -1,0 +1,167 @@
+//! Compatibility locks: every implemented message number must match the
+//! upstream Scintilla `Message` enum exactly as shipped in Notepad++'s
+//! `include/ScintillaMessages.h`. These values are a public contract; a
+//! failing assert here is a regression, never "a new number to update".
+
+use scintilla_core::{CP_UTF8, Editor, Message, find_option};
+
+/// Upstream message numbers, transcribed from `ScintillaMessages.h`
+/// (`enum class Message`) of the Scintilla bundled with Notepad++.
+const UPSTREAM: &[(&str, u32)] = &[
+    ("SCI_ADDTEXT", 2001),
+    ("SCI_INSERTTEXT", 2003),
+    ("SCI_CLEARALL", 2004),
+    ("SCI_CLEARDOCUMENTSTYLE", 2005),
+    ("SCI_GETLENGTH", 2006),
+    ("SCI_GETCHARAT", 2007),
+    ("SCI_GETCURRENTPOS", 2008),
+    ("SCI_GETANCHOR", 2009),
+    ("SCI_GETSTYLEAT", 2010),
+    ("SCI_REDO", 2011),
+    ("SCI_SETUNDOCOLLECTION", 2012),
+    ("SCI_SELECTALL", 2013),
+    ("SCI_SETSAVEPOINT", 2014),
+    ("SCI_CANREDO", 2016),
+    ("SCI_GOTOLINE", 2024),
+    ("SCI_GOTOPOS", 2025),
+    ("SCI_SETANCHOR", 2026),
+    ("SCI_GETCURLINE", 2027),
+    ("SCI_GETENDSTYLED", 2028),
+    ("SCI_CONVERTEOLS", 2029),
+    ("SCI_GETEOLMODE", 2030),
+    ("SCI_SETEOLMODE", 2031),
+    ("SCI_STARTSTYLING", 2032),
+    ("SCI_SETSTYLING", 2033),
+    ("SCI_SETTABWIDTH", 2036),
+    ("SCI_SETCODEPAGE", 2037),
+    ("SCI_SETWORDCHARS", 2077),
+    ("SCI_BEGINUNDOACTION", 2078),
+    ("SCI_ENDUNDOACTION", 2079),
+    ("SCI_GETLINEENDPOSITION", 2136),
+    ("SCI_GETCODEPAGE", 2137),
+    ("SCI_GETREADONLY", 2140),
+    ("SCI_SETCURRENTPOS", 2141),
+    ("SCI_SETSELECTIONSTART", 2142),
+    ("SCI_GETSELECTIONSTART", 2143),
+    ("SCI_SETSELECTIONEND", 2144),
+    ("SCI_GETSELECTIONEND", 2145),
+    ("SCI_POSITIONFROMLINE", 2167),
+    ("SCI_LINEFROMPOSITION", 2166),
+    ("SCI_SETSEL", 2160),
+    ("SCI_GETSELTEXT", 2161),
+    ("SCI_GETMODIFY", 2159),
+    ("SCI_GETLINE", 2153),
+    ("SCI_GETLINECOUNT", 2154),
+    ("SCI_SETTEXT", 2181),
+    ("SCI_GETTEXT", 2182),
+    ("SCI_GETTEXTLENGTH", 2183),
+    ("SCI_SETTARGETSTART", 2190),
+    ("SCI_GETTARGETSTART", 2191),
+    ("SCI_SETTARGETEND", 2192),
+    ("SCI_GETTARGETEND", 2193),
+    ("SCI_REPLACETARGET", 2194),
+    ("SCI_REPLACETARGETRE", 2195),
+    ("SCI_SEARCHINTARGET", 2197),
+    ("SCI_SETSEARCHFLAGS", 2198),
+    ("SCI_GETSEARCHFLAGS", 2199),
+    ("SCI_APPENDTEXT", 2282),
+    ("SCI_LINELENGTH", 2350),
+    ("SCI_SEARCHNEXT", 2367),
+    ("SCI_SEARCHPREV", 2368),
+    ("SCI_POSITIONBEFORE", 2417),
+    ("SCI_POSITIONAFTER", 2418),
+    ("SCI_SETREADONLY", 2171),
+    ("SCI_REPLACESEL", 2170),
+    ("SCI_CANUNDO", 2174),
+    ("SCI_EMPTYUNDOBUFFER", 2175),
+    ("SCI_UNDO", 2176),
+    ("SCI_GETTABWIDTH", 2121),
+    ("SCI_GETWORDCHARS", 2646),
+];
+
+#[test]
+fn every_implemented_message_matches_upstream_number() {
+    for (name, number) in UPSTREAM {
+        let message = Message::from_code(*number)
+            .unwrap_or_else(|| panic!("{name} ({number}) is not implemented"));
+        assert_eq!(
+            message.code(),
+            *number,
+            "{name}: discriminant diverged from upstream"
+        );
+        assert_eq!(message.name(), *name, "name mismatch for {number}");
+    }
+}
+
+#[test]
+fn implemented_set_covers_exactly_the_locked_table() {
+    assert_eq!(
+        Message::ALL.len(),
+        UPSTREAM.len(),
+        "Message::ALL and the compatibility table disagree in size; \
+         every new message must be added to tests/compatibility.rs"
+    );
+    for message in Message::ALL {
+        assert!(
+            UPSTREAM.iter().any(|(_, n)| *n == message.code()),
+            "message {} ({}) is not in the upstream table",
+            message.name(),
+            message.code()
+        );
+    }
+}
+
+#[test]
+fn no_duplicate_message_numbers() {
+    let mut codes: Vec<u32> = Message::ALL.iter().map(|m| m.code()).collect();
+    codes.sort_unstable();
+    let count = codes.len();
+    codes.dedup();
+    assert_eq!(
+        codes.len(),
+        count,
+        "duplicate message number in Message::ALL"
+    );
+}
+
+#[test]
+fn dispatch_routes_by_raw_upstream_number() {
+    let mut editor = Editor::new();
+    let mut out = [0u8; 64];
+    // SCI_ADDTEXT = 2001
+    let mut io = scintilla_core::MessageIO::new(b"hello", &mut []);
+    assert_eq!(editor.dispatch(2001, 5, 0, &mut io), 5);
+    // SCI_GETTEXT = 2182
+    let mut io = scintilla_core::MessageIO::new(&[], &mut out);
+    assert_eq!(editor.dispatch(2182, 64, 0, &mut io), 5);
+    assert_eq!(&out[..6], b"hello\0");
+    // Unknown number returns 0.
+    let mut io = scintilla_core::MessageIO::new(&[], &mut []);
+    assert_eq!(editor.dispatch(9999, 0, 0, &mut io), 0);
+}
+
+#[test]
+fn auxiliary_constants_match_upstream() {
+    // ScintillaTypes.h FindOption.
+    assert_eq!(find_option::NONE, 0x0);
+    assert_eq!(find_option::WHOLE_WORD, 0x2);
+    assert_eq!(find_option::MATCH_CASE, 0x4);
+    assert_eq!(find_option::WORD_START, 0x0010_0000);
+    assert_eq!(find_option::REG_EXP, 0x0020_0000);
+    assert_eq!(find_option::POSIX, 0x0040_0000);
+    assert_eq!(find_option::CXX11_REGEX, 0x0080_0000);
+    // Scintilla.h SC_CP_UTF8.
+    assert_eq!(CP_UTF8, 65001);
+    // SC_EOL_CRLF / SC_EOL_CR / SC_EOL_LF via EolMode discriminants.
+    assert_eq!(scintilla_core::EolMode::default() as u32, 0);
+    assert_eq!(scintilla_core::EolMode::Cr as u32, 1);
+    assert_eq!(scintilla_core::EolMode::Lf as u32, 2);
+}
+
+#[test]
+fn utf8_documents_report_utf8_code_page() {
+    let mut editor = Editor::new();
+    let mut out = [0u8; 8];
+    let mut io = scintilla_core::MessageIO::new(&[], &mut out);
+    assert_eq!(editor.dispatch(2137, 0, 0, &mut io), CP_UTF8 as isize);
+}
