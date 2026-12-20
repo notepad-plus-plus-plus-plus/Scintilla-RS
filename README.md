@@ -104,6 +104,15 @@ bundled with Notepad++):
   walk, including its overshoot-to-invalid behaviour which the editor
   clamps to 0), and `SCI_TARGETASUTF8` / `SCI_ENCODEDFROMUTF8`
   (byte-identical conversions for UTF-8 documents).
+- Change history: `SCI_SETCHANGEHISTORY` / `SCI_GETCHANGEHISTORY` plus
+  document-level tracking of insert editions and deletion markers (upstream
+  `ChangeHistory.cxx` semantics — edits mark modified, `SCI_SETSAVEPOINT`
+  converts modified to saved, undo/redo leave reverted-to-origin and
+  reverted-to-change states, and deleting text records a deletion marker on
+  the line that now starts at the deletion position). The per-line marker
+  bits (`Document::change_history_marks`) shift into the upstream history
+  marker numbers 21..=24; the upstream reversion log is folded into the main
+  log, which yields the same observable states for reachable flows.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -133,7 +142,7 @@ virtual space, indicator hover styles and stroke widths, annotation
 rendering (storage is engine-side), Unicode case conversion beyond ASCII
 (non-ASCII bytes are left unchanged),
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
-to Lexilla-RS), change history, overtype, virtual space, DBCS encodings, and
+to Lexilla-RS), overtype, DBCS encodings, and
 the majority of the ~800 upstream messages.
 
 ## Design

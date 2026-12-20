@@ -203,6 +203,9 @@ pub enum Message {
     EncodedFromUTF8 = 2449,
     CountCodeUnits = 2715,
     PositionRelativeCodeUnits = 2716,
+    // ---- Change history -------------------------------------------------
+    SetChangeHistory = 2780,
+    GetChangeHistory = 2781,
 }
 
 impl Message {
@@ -386,6 +389,8 @@ impl Message {
         Message::EncodedFromUTF8,
         Message::CountCodeUnits,
         Message::PositionRelativeCodeUnits,
+        Message::SetChangeHistory,
+        Message::GetChangeHistory,
     ];
 
     /// The upstream message number.
@@ -579,6 +584,8 @@ impl Message {
             Self::EncodedFromUTF8 => "SCI_ENCODEDFROMUTF8",
             Self::CountCodeUnits => "SCI_COUNTCODEUNITS",
             Self::PositionRelativeCodeUnits => "SCI_POSITIONRELATIVECODEUNITS",
+            Self::SetChangeHistory => "SCI_SETCHANGEHISTORY",
+            Self::GetChangeHistory => "SCI_GETCHANGEHISTORY",
         }
     }
 }

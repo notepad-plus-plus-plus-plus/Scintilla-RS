@@ -68,6 +68,8 @@ pub struct Editor {
     virtual_space_options: i32,
     /// `SCI_SETRECTANGULARSELECTIONMODIFIER` value.
     rectangular_selection_modifier: i32,
+    /// `SCI_SETCHANGEHISTORY` value (`ChangeHistoryOption`).
+    change_history_option: i32,
     /// True when the current dispatch already repositioned the main range
     /// (the tail edit shift then leaves it alone).
     main_repositioned: bool,
@@ -97,6 +99,7 @@ impl Editor {
             multi_paste: 0,
             virtual_space_options: 0,
             rectangular_selection_modifier: 0,
+            change_history_option: 0,
             main_repositioned: false,
             notifications: Vec::new(),
         }
@@ -1341,6 +1344,16 @@ impl Editor {
                 self.move_selected_lines(1);
                 0
             }
+            // ---- Change history ----------------------------------------
+            // Upstream stores the full option on the editor and enables the
+            // document log for the Enabled/Markers/Indicators bits.
+            SetChangeHistory => {
+                self.change_history_option = wparam as i32;
+                self.doc.set_change_history_enabled(wparam & 1 != 0);
+                0
+            }
+            GetChangeHistory => self.change_history_option as isize,
+
             // ---- UTF-16 counting and conversions -----------------------
             CountCodeUnits => self.doc.count_utf16(wparam, lparam.max(0) as usize) as isize,
             PositionRelativeCodeUnits => self

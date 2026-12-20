@@ -14,6 +14,7 @@
 //! - [`editor`] — caret, selection, target range, and message dispatch.
 //! - [`gapvec`] — the gap buffer primitive used for text and style storage.
 
+pub mod change_history;
 pub mod decorations;
 pub mod document;
 pub mod editor;

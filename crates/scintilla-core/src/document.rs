@@ -5,6 +5,7 @@
 //! offsets; positions may only start or end edits on UTF-8 character
 //! boundaries.
 
+use crate::change_history::ChangeHistory;
 use crate::decorations::Decorations;
 use crate::gapvec::GapVec;
 use crate::notification::{Modification, modification_flags};
@@ -149,6 +150,9 @@ pub struct Document {
     line_states: LineStates,
     fold_expanded: FoldExpanded,
     eol_mode: EolMode,
+    /// Per-position change history (upstream `ChangeHistory`), tracked only
+    /// while enabled.
+    change_history: ChangeHistory,
     read_only: bool,
     undo: UndoStack,
     /// Start position of the styling cursor (`SCI_STARTSTYLING`).
@@ -178,6 +182,7 @@ impl Document {
             line_states: LineStates::new(),
             fold_expanded: FoldExpanded::new(),
             eol_mode: EolMode::default(),
+            change_history: ChangeHistory::default(),
             read_only: false,
             undo: UndoStack::new(),
             styling_pos: 0,
@@ -515,6 +520,11 @@ impl Document {
     }
 
     fn apply_insert(&mut self, pos: usize, bytes: &[u8], styles: Option<&[u8]>, record: bool) {
+        if bytes.is_empty() {
+            // Upstream skips zero-length edits entirely: no undo step, no
+            // events, no change-history entry.
+            return;
+        }
         let outcome = if record {
             Some(self.undo.record(Step::Insert {
                 pos,
@@ -527,6 +537,9 @@ impl Document {
         let before = modification_flags::BEFORE_INSERT | modification_flags::USER;
         self.pending
             .push(Modification::text_event(before, pos, bytes.len(), 0, bytes));
+        if record && self.change_history.is_enabled() {
+            self.change_history.insert(pos, bytes.len());
+        }
         let prev_lines = self.line_count() as isize;
         self.apply_insert_raw(pos, bytes, styles);
         let mut flags = modification_flags::INSERT_TEXT | modification_flags::USER;
@@ -568,6 +581,10 @@ impl Document {
     }
 
     fn apply_delete(&mut self, start: usize, end: usize, record: bool) {
+        if start >= end {
+            // Upstream skips zero-length deletions entirely.
+            return;
+        }
         let removed = Removed {
             bytes: self.text.slice_copy(start..end),
             styles: self.styles.slice_copy(start..end),
@@ -600,12 +617,23 @@ impl Document {
         let before = modification_flags::BEFORE_DELETE | modification_flags::USER;
         self.pending
             .push(Modification::text_event(before, start, end - start, 0, &[]));
+        let history_saved: Vec<i32> = if record && self.change_history.is_enabled() {
+            (start..end)
+                .map(|p| self.change_history.edition_at(p))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let prev_lines = self.line_count() as isize;
         self.text.remove(start..end);
         self.styles.remove(start..end);
         self.decorations.delete_range(start, end - start);
         self.update_line_starts_delete(start, end, removal);
         self.adjust_styling_after_delete(start, end);
+        if record && self.change_history.is_enabled() {
+            self.change_history
+                .delete(start, end - start, history_saved);
+        }
         let mut flags = modification_flags::DELETE_TEXT | modification_flags::USER;
         if start_action {
             flags |= modification_flags::START_ACTION;
@@ -773,6 +801,7 @@ impl Document {
                     ));
                     let prev_lines = self.line_count() as isize;
                     self.apply_delete_raw(*pos, *pos + bytes.len());
+                    self.change_history.undo_insert(*pos, bytes.len());
                     self.emit_undo_redo_step(
                         modification_flags::UNDO,
                         modification_flags::DELETE_TEXT,
@@ -794,6 +823,7 @@ impl Document {
                         0,
                         bytes,
                     ));
+                    self.change_history.undo_delete(*pos, bytes.len());
                     let prev_lines = self.line_count() as isize;
                     self.apply_insert_raw(*pos, bytes, Some(styles));
                     self.emit_undo_redo_step(
@@ -836,6 +866,7 @@ impl Document {
                         0,
                         bytes,
                     ));
+                    self.change_history.redo_insert(*pos, bytes.len());
                     let prev_lines = self.line_count() as isize;
                     self.apply_insert_raw(*pos, bytes, None);
                     self.emit_undo_redo_step(
@@ -859,8 +890,17 @@ impl Document {
                         0,
                         bytes,
                     ));
+                    let history_saved: Vec<i32> = if self.change_history.is_enabled() {
+                        (*pos..*pos + bytes.len())
+                            .map(|p| self.change_history.edition_at(p))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     let prev_lines = self.line_count() as isize;
                     self.apply_delete_raw(*pos, *pos + bytes.len());
+                    self.change_history
+                        .redo_delete(*pos, bytes.len(), history_saved);
                     self.emit_undo_redo_step(
                         modification_flags::REDO,
                         modification_flags::DELETE_TEXT,
@@ -934,8 +974,47 @@ impl Document {
         self.undo.is_modified()
     }
 
+    /// Upstream `CellBuffer::ChangeHistorySet`: disabling destroys the
+    /// history, enabling starts it empty.
+    pub fn set_change_history_enabled(&mut self, enabled: bool) {
+        self.change_history.set_enabled(enabled, self.len());
+    }
+
+    pub fn change_history_enabled(&self) -> bool {
+        self.change_history.is_enabled()
+    }
+
+    /// The change-history marker bits for one line (upstream `GetMark` with
+    /// `includeChangeHistory`): insert editions over the line plus deletion
+    /// flags up to the line end, shifted to the history marker numbers.
+    pub fn change_history_marks(&self, line: usize) -> u32 {
+        use crate::change_history::{CHANGE_ORIGINAL, MARKER_HISTORY_BASE, bit_for};
+        if !self.change_history.is_enabled() || line >= self.line_count() {
+            return 0;
+        }
+        let start = self.line_start(line).unwrap_or(0);
+        let next = self.line_start(line + 1).unwrap_or(self.len());
+        let mut marks = 0u32;
+        let mut position = start;
+        while position < next {
+            let edition = self.change_history.edition_at(position);
+            if edition > CHANGE_ORIGINAL {
+                marks |= bit_for(edition);
+            }
+            position = self.change_history.edition_end_run(position);
+        }
+        let line_end = self.line_end_position(line).unwrap_or(start);
+        let mut position = start;
+        while position <= line_end {
+            marks |= self.change_history.edition_deletes_at(position);
+            position = self.change_history.edition_next_delete(position);
+        }
+        marks << MARKER_HISTORY_BASE
+    }
+
     pub fn set_save_point(&mut self) {
         self.undo.set_save_point();
+        self.change_history.set_save_point();
     }
 
     pub fn set_undo_collection(&mut self, collect: bool) {
@@ -1362,6 +1441,7 @@ impl Document {
         }
         self.apply_insert(0, text.as_bytes(), None, true);
         self.end_undo_action();
+        self.change_history.clear(self.len());
         Ok(())
     }
 
@@ -1377,6 +1457,7 @@ impl Document {
         self.fold_levels = FoldLevels::new();
         self.line_states = LineStates::new();
         self.annotations = Annotations::new();
+        self.change_history.clear(0);
         self.fold_expanded = FoldExpanded::new();
         self.styling_pos = 0;
         self.end_styled = 0;
