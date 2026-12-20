@@ -6,11 +6,12 @@
 //! boundaries.
 
 use crate::gapvec::GapVec;
+use crate::notification::{Modification, modification_flags};
 use crate::perline::{
     FoldExpanded, FoldLevels, LineMarkers, LineStates, is_subordinate, level_is_header,
     level_is_whitespace, level_number,
 };
-use crate::undo::{Step, UndoStack};
+use crate::undo::{RecordOutcome, Step, UndoStack};
 use thiserror::Error;
 
 /// Line ending mode. Values match the upstream constants
@@ -131,6 +132,8 @@ pub struct Document {
     styles: GapVec<u8>,
     /// Start offset of every line; always begins with `0` and is sorted.
     line_starts: Vec<usize>,
+    /// Not-yet-drained modification notifications.
+    pending: Vec<Modification>,
     /// Per-line metadata: markers, fold levels, line states, expansion.
     markers: LineMarkers,
     fold_levels: FoldLevels,
@@ -157,6 +160,7 @@ impl Document {
             text: GapVec::new(),
             styles: GapVec::new(),
             line_starts: vec![0],
+            pending: Vec::new(),
             markers: LineMarkers::new(),
             fold_levels: FoldLevels::new(),
             line_states: LineStates::new(),
@@ -456,13 +460,10 @@ impl Document {
     // Editing primitives (also used by undo; no validation, no recording)
     // ------------------------------------------------------------------
 
-    fn apply_insert(&mut self, pos: usize, bytes: &[u8], styles: Option<&[u8]>, record: bool) {
-        if record {
-            self.undo.record(Step::Insert {
-                pos,
-                bytes: bytes.to_vec(),
-            });
-        }
+    /// Mutation without undo recording or notification emission; the undo
+    /// and redo paths use it while they emit their own `Undo` / `Redo`
+    /// flavoured events.
+    fn apply_insert_raw(&mut self, pos: usize, bytes: &[u8], styles: Option<&[u8]>) {
         self.text.insert(pos, bytes);
         let style_fill: Vec<u8> = match styles {
             Some(s) => s.to_vec(),
@@ -471,6 +472,58 @@ impl Document {
         self.styles.insert(pos, &style_fill);
         self.update_line_starts_insert(pos, bytes);
         self.adjust_styling_after_insert(pos, bytes.len());
+    }
+
+    fn apply_insert(&mut self, pos: usize, bytes: &[u8], styles: Option<&[u8]>, record: bool) {
+        let outcome = if record {
+            Some(self.undo.record(Step::Insert {
+                pos,
+                bytes: bytes.to_vec(),
+            }))
+        } else {
+            None
+        };
+        let start_action = matches!(outcome, Some(RecordOutcome::NewStep));
+        let before = modification_flags::BEFORE_INSERT | modification_flags::USER;
+        self.pending
+            .push(Modification::text_event(before, pos, bytes.len(), 0, bytes));
+        let prev_lines = self.line_count() as isize;
+        self.apply_insert_raw(pos, bytes, styles);
+        let mut flags = modification_flags::INSERT_TEXT | modification_flags::USER;
+        if start_action {
+            flags |= modification_flags::START_ACTION;
+        }
+        let lines_added = self.line_count() as isize - prev_lines;
+        self.pending.push(Modification::text_event(
+            flags,
+            pos,
+            bytes.len(),
+            lines_added,
+            bytes,
+        ));
+    }
+
+    fn apply_delete_raw(&mut self, start: usize, end: usize) {
+        let removed_bytes = self.text.slice_copy(start..end);
+        // Line-structure bookkeeping runs on the original text: it needs the
+        // terminator that follows the range and the byte before it.
+        let ch_before = if start > 0 {
+            self.byte_at(start - 1)
+        } else {
+            0
+        };
+        let ch_after = self.byte_at(end);
+        let removal = removed_line_slots(&removed_bytes, start, ch_before, ch_after);
+        // The first removed slot is the line containing the first removed
+        // terminator.
+        let removal = match removal {
+            (pos, count) if count > 0 => (self.line_from_position(pos), count),
+            _ => (0, 0),
+        };
+        self.text.remove(start..end);
+        self.styles.remove(start..end);
+        self.update_line_starts_delete(start, end, removal);
+        self.adjust_styling_after_delete(start, end);
     }
 
     fn apply_delete(&mut self, start: usize, end: usize, record: bool) {
@@ -493,17 +546,36 @@ impl Document {
             (pos, count) if count > 0 => (self.line_from_position(pos), count),
             _ => (0, 0),
         };
-        if record {
-            self.undo.record(Step::Delete {
+        let outcome = if record {
+            Some(self.undo.record(Step::Delete {
                 pos: start,
-                bytes: removed.bytes,
-                styles: removed.styles,
-            });
-        }
+                bytes: removed.bytes.clone(),
+                styles: removed.styles.clone(),
+            }))
+        } else {
+            None
+        };
+        let start_action = matches!(outcome, Some(RecordOutcome::NewStep));
+        let before = modification_flags::BEFORE_DELETE | modification_flags::USER;
+        self.pending
+            .push(Modification::text_event(before, start, end - start, 0, &[]));
+        let prev_lines = self.line_count() as isize;
         self.text.remove(start..end);
         self.styles.remove(start..end);
         self.update_line_starts_delete(start, end, removal);
         self.adjust_styling_after_delete(start, end);
+        let mut flags = modification_flags::DELETE_TEXT | modification_flags::USER;
+        if start_action {
+            flags |= modification_flags::START_ACTION;
+        }
+        let lines_added = self.line_count() as isize - prev_lines;
+        self.pending.push(Modification::text_event(
+            flags,
+            start,
+            end - start,
+            lines_added,
+            &removed.bytes,
+        ));
     }
 
     // ------------------------------------------------------------------
@@ -637,7 +709,65 @@ impl Document {
         let Some(step) = self.undo.undo().cloned() else {
             return false;
         };
-        self.apply_step(&step, false);
+        // Undoing an insert removes the text; undoing a delete restores it.
+        let steps: Vec<Step> = match &step {
+            Step::Group(inner) => inner.iter().rev().cloned().collect(),
+            s => vec![s.clone()],
+        };
+        let steps_len = steps.len();
+        let mut multi_line = false;
+        for (i, st) in steps.iter().enumerate() {
+            let is_last = i + 1 == steps_len;
+            match st {
+                Step::Insert { pos, bytes } => {
+                    self.pending.push(Modification::text_event(
+                        modification_flags::BEFORE_INSERT | modification_flags::UNDO,
+                        *pos,
+                        bytes.len(),
+                        0,
+                        bytes,
+                    ));
+                    let prev_lines = self.line_count() as isize;
+                    self.apply_delete_raw(*pos, *pos + bytes.len());
+                    self.emit_undo_redo_step(
+                        modification_flags::UNDO,
+                        modification_flags::DELETE_TEXT,
+                        *pos,
+                        bytes.len(),
+                        prev_lines,
+                        Some(bytes.clone()),
+                        *pos as isize,
+                        is_last,
+                        steps_len,
+                        &mut multi_line,
+                    );
+                }
+                Step::Delete { pos, bytes, styles } => {
+                    self.pending.push(Modification::text_event(
+                        modification_flags::BEFORE_INSERT | modification_flags::UNDO,
+                        *pos,
+                        bytes.len(),
+                        0,
+                        bytes,
+                    ));
+                    let prev_lines = self.line_count() as isize;
+                    self.apply_insert_raw(*pos, bytes, Some(styles));
+                    self.emit_undo_redo_step(
+                        modification_flags::UNDO,
+                        modification_flags::INSERT_TEXT,
+                        *pos,
+                        bytes.len(),
+                        prev_lines,
+                        Some(bytes.clone()),
+                        (*pos + bytes.len()) as isize,
+                        is_last,
+                        steps_len,
+                        &mut multi_line,
+                    );
+                }
+                Step::Group(_) => unreachable!("groups are flattened when recorded"),
+            }
+        }
         true
     }
 
@@ -645,40 +775,107 @@ impl Document {
         let Some(step) = self.undo.redo().cloned() else {
             return false;
         };
-        self.apply_step(&step, true);
+        let steps: Vec<Step> = match &step {
+            Step::Group(inner) => inner.clone(),
+            s => vec![s.clone()],
+        };
+        let steps_len = steps.len();
+        let mut multi_line = false;
+        for (i, st) in steps.iter().enumerate() {
+            let is_last = i + 1 == steps_len;
+            match st {
+                Step::Insert { pos, bytes } => {
+                    self.pending.push(Modification::text_event(
+                        modification_flags::BEFORE_INSERT | modification_flags::REDO,
+                        *pos,
+                        bytes.len(),
+                        0,
+                        bytes,
+                    ));
+                    let prev_lines = self.line_count() as isize;
+                    self.apply_insert_raw(*pos, bytes, None);
+                    self.emit_undo_redo_step(
+                        modification_flags::REDO,
+                        modification_flags::INSERT_TEXT,
+                        *pos,
+                        bytes.len(),
+                        prev_lines,
+                        Some(bytes.clone()),
+                        (*pos + bytes.len()) as isize,
+                        is_last,
+                        steps_len,
+                        &mut multi_line,
+                    );
+                }
+                Step::Delete { pos, bytes, .. } => {
+                    self.pending.push(Modification::text_event(
+                        modification_flags::BEFORE_DELETE | modification_flags::REDO,
+                        *pos,
+                        bytes.len(),
+                        0,
+                        bytes,
+                    ));
+                    let prev_lines = self.line_count() as isize;
+                    self.apply_delete_raw(*pos, *pos + bytes.len());
+                    self.emit_undo_redo_step(
+                        modification_flags::REDO,
+                        modification_flags::DELETE_TEXT,
+                        *pos,
+                        bytes.len(),
+                        prev_lines,
+                        Some(bytes.clone()),
+                        *pos as isize,
+                        is_last,
+                        steps_len,
+                        &mut multi_line,
+                    );
+                }
+                Step::Group(_) => unreachable!("groups are flattened when recorded"),
+            }
+        }
         true
     }
 
-    /// Applies one recorded step to the buffers. `redo == false` undoes it,
-    /// true replays it. Groups recurse (reverse order when undoing).
-    fn apply_step(&mut self, step: &Step, redo: bool) {
-        match step {
-            Step::Insert { pos, bytes } => {
-                if redo {
-                    self.apply_insert(*pos, bytes, None, false);
-                } else {
-                    self.apply_delete(*pos, *pos + bytes.len(), false);
-                }
-            }
-            Step::Delete { pos, bytes, styles } => {
-                if redo {
-                    self.apply_delete(*pos, *pos + bytes.len(), false);
-                } else {
-                    self.apply_insert(*pos, bytes, Some(styles), false);
-                }
-            }
-            Step::Group(inner) => {
-                if redo {
-                    for s in inner {
-                        self.apply_step(s, true);
-                    }
-                } else {
-                    for s in inner.iter().rev() {
-                        self.apply_step(s, false);
-                    }
-                }
+    /// Emits the after-event of one undo/redo step with the upstream flag
+    /// combination (`MultiStepUndoRedo`, `LastStepInUndoRedo`,
+    /// `MultilineUndoRedo`).
+    #[allow(clippy::too_many_arguments)]
+    fn emit_undo_redo_step(
+        &mut self,
+        step_flag: u32,
+        text_flag: u32,
+        position: usize,
+        length: usize,
+        prev_lines: isize,
+        text: Option<Vec<u8>>,
+        new_position: isize,
+        is_last: bool,
+        steps_len: usize,
+        multi_line: &mut bool,
+    ) {
+        let lines_added = self.line_count() as isize - prev_lines;
+        if lines_added != 0 {
+            *multi_line = true;
+        }
+        let mut flags = step_flag | text_flag;
+        if steps_len > 1 {
+            flags |= modification_flags::MULTI_STEP_UNDO_REDO;
+        }
+        if is_last {
+            flags |= modification_flags::LAST_STEP_IN_UNDO_REDO;
+            if *multi_line {
+                flags |= modification_flags::MULTILINE_UNDO_REDO;
             }
         }
+        let mut event = Modification::text_event(
+            flags,
+            position,
+            length,
+            lines_added,
+            &text.unwrap_or_default(),
+        );
+        event.new_position = new_position;
+        self.pending.push(event);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -727,7 +924,11 @@ impl Document {
         if line >= self.line_count() {
             return None;
         }
-        self.markers.add_mark(line, marker_num)
+        let handle = self.markers.add_mark(line, marker_num);
+        if handle.is_some() {
+            self.emit_line_event(modification_flags::CHANGE_MARKER, line);
+        }
+        handle
     }
 
     /// Removes one marker `marker_num` from `line`; `-1` clears the line
@@ -739,7 +940,14 @@ impl Document {
     /// Removes all markers with `marker_num` everywhere; `-1` removes every
     /// marker (`SCI_MARKERDELETEALL`).
     pub fn delete_all_marks(&mut self, marker_num: i32) -> bool {
-        self.markers.delete_all_marks(marker_num)
+        let changed = self.markers.delete_all_marks(marker_num);
+        if changed {
+            // Upstream reports the sweep with line = -1.
+            let mut event = Modification::new(modification_flags::CHANGE_MARKER);
+            event.line = -1;
+            self.pending.push(event);
+        }
+        changed
     }
 
     /// Bit set of markers on `line` (`SCI_MARKERGET`).
@@ -786,7 +994,17 @@ impl Document {
     /// Sets the fold level of `line`, returning the previous value
     /// (`SCI_SETFOLDLEVEL`).
     pub fn set_fold_level(&mut self, line: usize, level: i32) -> i32 {
-        self.fold_levels.set_level(line, level, self.line_count())
+        let prev = self.fold_levels.set_level(line, level, self.line_count());
+        if prev != level {
+            let mut event = self.line_event(
+                modification_flags::CHANGE_FOLD | modification_flags::CHANGE_MARKER,
+                line,
+            );
+            event.fold_level_now = level;
+            event.fold_level_prev = prev;
+            self.pending.push(event);
+        }
+        prev
     }
 
     /// The fold level of `line` (`SCI_GETFOLDLEVEL`).
@@ -875,8 +1093,13 @@ impl Document {
     /// Sets the extra state integer of `line`, returning the previous value
     /// (`SCI_SETLINESTATE`).
     pub fn set_line_state(&mut self, line: usize, state: i32) -> i32 {
-        self.line_states
-            .set_line_state(line, state, self.line_count())
+        let prev = self
+            .line_states
+            .set_line_state(line, state, self.line_count());
+        if state != prev {
+            self.emit_line_event(modification_flags::CHANGE_LINE_STATE, line);
+        }
+        prev
     }
 
     /// The extra state integer of `line` (`SCI_GETLINESTATE`).
@@ -887,6 +1110,29 @@ impl Document {
     /// Number of tracked line states (`SCI_GETMAXLINESTATE`).
     pub fn max_line_state(&self) -> usize {
         self.line_states.max_line_state()
+    }
+
+    // ------------------------------------------------------------------
+    // Notifications
+    // ------------------------------------------------------------------
+
+    /// Takes all pending modification notifications. Upstream hosts receive
+    /// these as `SCN_MODIFIED`; this engine queues them instead of calling
+    /// back into the host during the change.
+    pub fn drain_modifications(&mut self) -> Vec<Modification> {
+        std::mem::take(&mut self.pending)
+    }
+
+    fn line_event(&self, flags: u32, line: usize) -> Modification {
+        let mut event = Modification::new(flags);
+        event.position = self.line_start(line).unwrap_or(0);
+        event.line = line as isize;
+        event
+    }
+
+    fn emit_line_event(&mut self, flags: u32, line: usize) {
+        let event = self.line_event(flags, line);
+        self.pending.push(event);
     }
 
     // ------------------------------------------------------------------

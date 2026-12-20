@@ -70,6 +70,17 @@ impl Step {
     }
 }
 
+/// What [`UndoStack::record`] did with the step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordOutcome {
+    /// The edit started a new undo step (upstream `StartAction`).
+    NewStep,
+    /// The edit merged into an existing step or group.
+    Coalesced,
+    /// Recording is off; the edit is not undoable.
+    Dropped,
+}
+
 /// Linear undo history with a cursor, mirroring the upstream engine.
 #[derive(Debug, Default)]
 pub struct UndoStack {
@@ -150,10 +161,11 @@ impl UndoStack {
     }
 
     /// Records an edit that has already been applied to the document.
-    /// Returns `false` when recording is off.
-    pub fn record(&mut self, step: Step) -> bool {
+    /// `NewStep` reports that the edit started a new undo step (the upstream
+    /// `StartAction` condition); `Dropped` reports that recording is off.
+    pub fn record(&mut self, step: Step) -> RecordOutcome {
         if !self.collecting {
-            return false;
+            return RecordOutcome::Dropped;
         }
         if let Some(open) = self.group_builder.last_mut() {
             match step {
@@ -161,16 +173,21 @@ impl UndoStack {
                     // Nested groups flatten into the enclosing group; the
                     // observable behaviour stays "undo everything atomically".
                     open.extend(inner);
-                    return true;
+                    return RecordOutcome::Coalesced;
                 }
                 _ => {
                     if let Some(last) = open.last_mut() {
                         if last.coalesce(&step) {
-                            return true;
+                            return RecordOutcome::Coalesced;
                         }
                     }
+                    let started = open.is_empty();
                     open.push(step);
-                    return true;
+                    return if started {
+                        RecordOutcome::NewStep
+                    } else {
+                        RecordOutcome::Coalesced
+                    };
                 }
             }
         }
@@ -186,13 +203,13 @@ impl UndoStack {
         if self.save_point != Some(self.current) {
             if let Some(last) = self.steps.last_mut() {
                 if !matches!(last, Step::Group(_)) && last.coalesce(&step) {
-                    return true;
+                    return RecordOutcome::Coalesced;
                 }
             }
         }
         self.steps.push(step);
         self.current += 1;
-        true
+        RecordOutcome::NewStep
     }
 
     /// Pops the step to undo, moving the cursor back. Returns `None` at the
@@ -344,10 +361,13 @@ mod tests {
             bytes: b"a".to_vec(),
         });
         undo.set_collecting(false);
-        assert!(!undo.record(Step::Insert {
-            pos: 1,
-            bytes: b"b".to_vec()
-        }));
+        assert_eq!(
+            undo.record(Step::Insert {
+                pos: 1,
+                bytes: b"b".to_vec()
+            }),
+            RecordOutcome::Dropped
+        );
         assert_eq!(undo.steps.len(), 1);
         assert!(!undo.is_collecting());
     }

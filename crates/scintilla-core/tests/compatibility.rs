@@ -193,6 +193,23 @@ fn auxiliary_constants_match_upstream() {
     assert_eq!(find_option::CXX11_REGEX, 0x0080_0000);
     // Scintilla.h SC_CP_UTF8.
     assert_eq!(CP_UTF8, 65001);
+    // ScintillaTypes.h ModificationFlags.
+    use scintilla_core::modification_flags as mf;
+    assert_eq!(mf::INSERT_TEXT, 0x1);
+    assert_eq!(mf::DELETE_TEXT, 0x2);
+    assert_eq!(mf::CHANGE_STYLE, 0x4);
+    assert_eq!(mf::CHANGE_FOLD, 0x8);
+    assert_eq!(mf::USER, 0x10);
+    assert_eq!(mf::UNDO, 0x20);
+    assert_eq!(mf::REDO, 0x40);
+    assert_eq!(mf::MULTI_STEP_UNDO_REDO, 0x80);
+    assert_eq!(mf::LAST_STEP_IN_UNDO_REDO, 0x100);
+    assert_eq!(mf::CHANGE_MARKER, 0x200);
+    assert_eq!(mf::BEFORE_INSERT, 0x400);
+    assert_eq!(mf::BEFORE_DELETE, 0x800);
+    assert_eq!(mf::MULTILINE_UNDO_REDO, 0x1000);
+    assert_eq!(mf::START_ACTION, 0x2000);
+    assert_eq!(mf::CHANGE_LINE_STATE, 0x8000);
     // SC_EOL_CRLF / SC_EOL_CR / SC_EOL_LF via EolMode discriminants.
     assert_eq!(scintilla_core::EolMode::default() as u32, 0);
     assert_eq!(scintilla_core::EolMode::Cr as u32, 1);

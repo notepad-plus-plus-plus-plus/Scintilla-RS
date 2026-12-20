@@ -7,6 +7,7 @@
 
 use crate::document::{Document, EolMode, Error as DocError};
 use crate::messages::Message;
+use crate::notification::Modification;
 use crate::search::{
     compile_regex, default_word_chars, expand_replacement, find_backward, find_forward,
     find_option, is_word_byte, owned_captures,
@@ -55,6 +56,8 @@ pub struct Editor {
     word_chars_override: Option<[bool; 256]>,
     /// Capture groups of the last successful regex `SearchInTarget`.
     last_captures: Option<Vec<Option<Vec<u8>>>>,
+    /// Notifications drained from the document, awaiting the host.
+    notifications: Vec<Modification>,
 }
 
 impl Default for Editor {
@@ -75,7 +78,19 @@ impl Editor {
             tab_width: 8,
             word_chars_override: None,
             last_captures: None,
+            notifications: Vec::new(),
         }
+    }
+
+    /// Takes every notification queued since the last call, in order
+    /// (upstream `SCN_MODIFIED` and friends).
+    pub fn take_notifications(&mut self) -> Vec<Modification> {
+        std::mem::take(&mut self.notifications)
+    }
+
+    /// The queued notifications without draining them.
+    pub fn notifications(&self) -> &[Modification] {
+        &self.notifications
     }
 
     pub fn document(&self) -> &Document {
@@ -210,6 +225,18 @@ impl Editor {
 
     /// Typed variant of [`Editor::dispatch`].
     pub fn send(
+        &mut self,
+        message: Message,
+        wparam: usize,
+        lparam: isize,
+        io: &mut MessageIO<'_>,
+    ) -> isize {
+        let result = self.send_inner(message, wparam, lparam, io);
+        self.notifications.extend(self.doc.drain_modifications());
+        result
+    }
+
+    fn send_inner(
         &mut self,
         message: Message,
         wparam: usize,
