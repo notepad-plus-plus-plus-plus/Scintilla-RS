@@ -8,6 +8,7 @@
 use crate::decorations::Decorations;
 use crate::gapvec::GapVec;
 use crate::notification::{Modification, modification_flags};
+use crate::perline::Annotations;
 use crate::perline::{
     FoldExpanded, FoldLevels, LineMarkers, LineStates, is_subordinate, level_is_header,
     level_is_whitespace, level_number,
@@ -138,6 +139,10 @@ pub struct Document {
     pending: Vec<Modification>,
     /// Indicator decorations (upstream `decorationList`).
     decorations: Decorations,
+    /// Line annotations (upstream `LineAnnotation`).
+    annotations: Annotations,
+    /// Annotation display policy (upstream `AnnotationVisible`).
+    annotation_visible: i32,
     /// Per-line metadata: markers, fold levels, line states, expansion.
     markers: LineMarkers,
     fold_levels: FoldLevels,
@@ -166,6 +171,8 @@ impl Document {
             line_starts: vec![0],
             pending: Vec::new(),
             decorations: Decorations::new(),
+            annotations: Annotations::new(),
+            annotation_visible: 0,
             markers: LineMarkers::new(),
             fold_levels: FoldLevels::new(),
             line_states: LineStates::new(),
@@ -612,6 +619,7 @@ impl Document {
             .insert_lines(i0, new_starts.len(), inherit_line);
         self.line_states
             .insert_lines(i0, new_starts.len(), inherit_line);
+        self.annotations.insert_lines(i0, new_starts.len());
         self.fold_expanded.insert_lines(i0, new_starts.len());
         self.line_starts.splice(i0..i0, new_starts.iter().copied());
         let shift_from = i0 + new_starts.len();
@@ -628,6 +636,7 @@ impl Document {
             self.markers.remove_lines(first_slot, count);
             self.fold_levels.remove_lines(first_slot, count);
             self.line_states.remove_lines(first_slot, count);
+            self.annotations.remove_lines(first_slot, count);
             self.fold_expanded.remove_lines(first_slot, count);
             self.line_starts.drain(first_slot..first_slot + count);
         }
@@ -1192,6 +1201,55 @@ impl Document {
     }
 
     // ------------------------------------------------------------------
+    // Annotations
+    // ------------------------------------------------------------------
+
+    /// Sets the annotation text of `line`; empty text clears it.
+    pub fn annotation_set_text(&mut self, line: usize, text: &[u8]) {
+        self.annotations.set_text(line, text);
+    }
+
+    /// The annotation text of `line`, if any.
+    pub fn annotation_text(&self, line: usize) -> Option<&[u8]> {
+        self.annotations.text(line)
+    }
+
+    pub fn annotation_set_style(&mut self, line: usize, style: i32) {
+        self.annotations.set_style(line, style);
+    }
+
+    pub fn annotation_style(&self, line: usize) -> i32 {
+        self.annotations.style(line)
+    }
+
+    /// Switches the annotation to per-byte styles.
+    pub fn annotation_set_styles(&mut self, line: usize, styles: &[u8]) {
+        self.annotations.set_styles(line, styles);
+    }
+
+    pub fn annotation_styles(&self, line: usize) -> Option<&[u8]> {
+        self.annotations.styles(line)
+    }
+
+    /// The number of display lines the annotation spans.
+    pub fn annotation_lines(&self, line: usize) -> usize {
+        self.annotations.lines(line)
+    }
+
+    pub fn annotation_clear_all(&mut self) {
+        self.annotations.clear_all();
+    }
+
+    /// Display policy for annotations (upstream `AnnotationVisible` value).
+    pub fn annotation_set_visible(&mut self, visible: i32) {
+        self.annotation_visible = visible;
+    }
+
+    pub fn annotation_visible(&self) -> i32 {
+        self.annotation_visible
+    }
+
+    // ------------------------------------------------------------------
     // Notifications
     // ------------------------------------------------------------------
 
@@ -1242,6 +1300,7 @@ impl Document {
         self.markers = LineMarkers::new();
         self.fold_levels = FoldLevels::new();
         self.line_states = LineStates::new();
+        self.annotations = Annotations::new();
         self.fold_expanded = FoldExpanded::new();
         self.styling_pos = 0;
         self.end_styled = 0;

@@ -371,6 +371,196 @@ impl LineStates {
     }
 }
 
+/// Upstream `IndividualStyles`: the style value that marks per-byte styles.
+pub const INDIVIDUAL_STYLES: i32 = 0x100;
+
+/// The annotation of one line: one style for the whole text, or one style
+/// byte per text byte (upstream `AnnotationHeader` with `IndividualStyles`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnnotationText {
+    Single { text: Vec<u8>, style: i32 },
+    PerByte { text: Vec<u8>, styles: Vec<u8> },
+}
+
+impl AnnotationText {
+    fn text(&self) -> &[u8] {
+        match self {
+            Self::Single { text, .. } => text,
+            Self::PerByte { text, .. } => text,
+        }
+    }
+}
+
+/// Annotations attached to lines, keyed sparsely by line index (upstream
+/// `LineAnnotation`). Empty text clears the annotation; setting the text
+/// keeps the style.
+#[derive(Debug, Default)]
+pub struct Annotations {
+    per_line: BTreeMap<usize, AnnotationText>,
+}
+
+impl Annotations {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the annotation text; an empty slice clears it while keeping the
+    /// style slot, like upstream `SetText`.
+    pub fn set_text(&mut self, line: usize, text: &[u8]) {
+        if text.is_empty() {
+            if let Some(existing) = self.per_line.get_mut(&line) {
+                match existing {
+                    AnnotationText::Single { text, .. } => text.clear(),
+                    AnnotationText::PerByte { text, styles } => {
+                        text.clear();
+                        styles.clear();
+                    }
+                }
+            }
+            return;
+        }
+        match self.per_line.get_mut(&line) {
+            Some(AnnotationText::Single { text: slot, .. }) => *slot = text.to_vec(),
+            Some(AnnotationText::PerByte { text: slot, styles }) => {
+                *slot = text.to_vec();
+                styles.resize(text.len(), 0);
+            }
+            None => {
+                self.per_line.insert(
+                    line,
+                    AnnotationText::Single {
+                        text: text.to_vec(),
+                        style: 0,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The annotation text of `line`, if any.
+    pub fn text(&self, line: usize) -> Option<&[u8]> {
+        self.per_line.get(&line).map(AnnotationText::text)
+    }
+
+    /// Sets the single style of the line's annotation (upstream `SetStyle`).
+    pub fn set_style(&mut self, line: usize, style: i32) {
+        match self.per_line.get_mut(&line) {
+            Some(AnnotationText::Single { style: slot, .. }) => *slot = style,
+            Some(AnnotationText::PerByte { .. }) => {
+                let text = self.per_line[&line].text().to_vec();
+                self.per_line
+                    .insert(line, AnnotationText::Single { text, style });
+            }
+            None => {
+                self.per_line.insert(
+                    line,
+                    AnnotationText::Single {
+                        text: Vec::new(),
+                        style,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The style of the line's annotation; per-byte annotations report
+    /// [`INDIVIDUAL_STYLES`] (upstream `Style`).
+    pub fn style(&self, line: usize) -> i32 {
+        match self.per_line.get(&line) {
+            Some(AnnotationText::Single { style, .. }) => *style,
+            Some(AnnotationText::PerByte { .. }) => INDIVIDUAL_STYLES,
+            None => 0,
+        }
+    }
+
+    /// Switches the line's annotation to per-byte styles (upstream
+    /// `SetStyles`); missing bytes fill with style 0.
+    pub fn set_styles(&mut self, line: usize, styles: &[u8]) {
+        let text = self
+            .per_line
+            .get(&line)
+            .map(AnnotationText::text)
+            .unwrap_or(&[])
+            .to_vec();
+        let mut style_bytes = styles.to_vec();
+        style_bytes.resize(text.len(), 0);
+        self.per_line.insert(
+            line,
+            AnnotationText::PerByte {
+                text,
+                styles: style_bytes,
+            },
+        );
+    }
+
+    /// The per-byte styles of the line's annotation, when per-byte.
+    pub fn styles(&self, line: usize) -> Option<&[u8]> {
+        match self.per_line.get(&line) {
+            Some(AnnotationText::PerByte { styles, .. }) => Some(styles),
+            _ => None,
+        }
+    }
+
+    /// True when the annotation uses per-byte styles (upstream
+    /// `MultipleStyles`).
+    pub fn multiple_styles(&self, line: usize) -> bool {
+        matches!(
+            self.per_line.get(&line),
+            Some(AnnotationText::PerByte { .. })
+        )
+    }
+
+    /// The number of display lines the annotation spans (upstream `Lines`:
+    /// `count('\n') + 1`, zero without an annotation).
+    pub fn lines(&self, line: usize) -> usize {
+        self.per_line.get(&line).map_or(0, |annotation| {
+            annotation.text().iter().filter(|&&b| b == b'\n').count() + 1
+        })
+    }
+
+    /// Removes every annotation (upstream `ClearAll`).
+    pub fn clear_all(&mut self) {
+        self.per_line.clear();
+    }
+
+    /// Line-index maintenance for inserted lines.
+    pub fn insert_lines(&mut self, at_line: usize, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let shifted: Vec<(usize, AnnotationText)> = self
+            .per_line
+            .range(at_line..)
+            .map(|(&l, v)| (l, v.clone()))
+            .collect();
+        for (l, v) in shifted {
+            self.per_line.remove(&l);
+            self.per_line.insert(l + count, v);
+        }
+    }
+
+    /// Line-index maintenance for removed lines.
+    pub fn remove_lines(&mut self, first: usize, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let last = first + count;
+        let removed: Vec<usize> = self.per_line.range(first..last).map(|(&l, _)| l).collect();
+        for l in removed {
+            self.per_line.remove(&l);
+        }
+        let shifted: Vec<(usize, AnnotationText)> = self
+            .per_line
+            .range(last..)
+            .map(|(&l, v)| (l, v.clone()))
+            .collect();
+        for (l, v) in shifted {
+            self.per_line.remove(&l);
+            self.per_line.insert(l - count, v);
+        }
+    }
+}
+
 /// Fold expansion state per line, sparse; untracked lines are expanded.
 #[derive(Debug, Default)]
 pub struct FoldExpanded {
@@ -418,6 +608,62 @@ impl FoldExpanded {
             self.expanded.remove(&l);
             self.expanded.insert(l - count, v);
         }
+    }
+}
+
+#[cfg(test)]
+mod annotation_tests {
+    use super::*;
+
+    #[test]
+    fn set_get_and_clear() {
+        let mut annotations = Annotations::new();
+        annotations.set_text(2, b"note\nsecond");
+        assert_eq!(annotations.text(2), Some(b"note\nsecond".as_slice()));
+        assert_eq!(annotations.lines(2), 2);
+        assert_eq!(annotations.style(2), 0);
+        annotations.set_style(2, 7);
+        assert_eq!(annotations.style(2), 7);
+        annotations.set_text(2, b"changed");
+        assert_eq!(annotations.text(2), Some(b"changed".as_slice()));
+        assert_eq!(annotations.style(2), 7, "SetText keeps the style");
+        annotations.set_text(2, b"");
+        assert_eq!(annotations.text(2), Some(&[][..]), "empty text clears");
+        assert_eq!(annotations.style(2), 7, "the style slot survives");
+        assert_eq!(
+            annotations.lines(2),
+            1,
+            "an empty annotation spans one display line (upstream)"
+        );
+    }
+
+    #[test]
+    fn per_byte_styles() {
+        let mut annotations = Annotations::new();
+        annotations.set_text(1, b"abc");
+        annotations.set_styles(1, &[3, 4]);
+        assert_eq!(annotations.text(1), Some(b"abc".as_slice()));
+        assert!(annotations.multiple_styles(1));
+        assert_eq!(annotations.style(1), INDIVIDUAL_STYLES);
+        assert_eq!(annotations.styles(1), Some(&[3, 4, 0][..]), "filled with 0");
+        annotations.set_style(1, 2);
+        assert!(!annotations.multiple_styles(1), "back to a single style");
+        assert_eq!(annotations.style(1), 2);
+    }
+
+    #[test]
+    fn annotation_lines_shift_with_edits() {
+        let mut annotations = Annotations::new();
+        annotations.set_text(1, b"keep");
+        annotations.insert_lines(1, 1);
+        assert_eq!(annotations.text(1), None);
+        assert_eq!(annotations.text(2), Some(b"keep".as_slice()));
+        // Removing the annotated line drops its annotation.
+        annotations.remove_lines(2, 1);
+        assert_eq!(annotations.text(1), None);
+        annotations.set_text(1, b"keep");
+        annotations.clear_all();
+        assert_eq!(annotations.text(1), None);
     }
 }
 

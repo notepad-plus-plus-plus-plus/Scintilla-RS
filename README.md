@@ -74,6 +74,12 @@ bundled with Notepad++):
   every edit, and `ChangeIndicator` notification events. Also
   `SCI_TARGETFROMSELECTION`, `SCI_GETTAG` (regex capture groups), and
   `SCI_POSITIONRELATIVE`.
+- Annotations: per-line annotation text with single-style or per-byte
+  styles (`SCI_ANNOTATIONSETTEXT` / `GETTEXT` / `SETSTYLE` / `GETSTYLE` /
+  `SETSTYLES` / `GETSTYLES` / `GETLINES` / `CLEARALL`), display-policy
+  storage (`SCI_ANNOTATIONSETVISIBLE` / `GETVISIBLE`), annotations shifting
+  with line edits and dropping with their line (upstream `LineAnnotation`
+  semantics, `IndividualStyles = 0x100`).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -98,7 +104,7 @@ bundled with Notepad++):
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
 multiple selections and carets, rectangular selection, indicator hover
-styles and stroke widths, annotations,
+styles and stroke widths, annotation rendering (storage is engine-side),
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
 to Lexilla-RS), change history, overtype, virtual space, DBCS encodings, and
 the majority of the ~800 upstream messages.

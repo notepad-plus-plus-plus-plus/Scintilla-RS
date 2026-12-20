@@ -993,6 +993,42 @@ impl Editor {
                 }
                 pos as isize
             }
+
+            // ---- Annotations ------------------------------------------
+            AnnotationSetText => {
+                let text = nul_terminated_input(io);
+                self.doc.annotation_set_text(wparam, text);
+                0
+            }
+            AnnotationGetText => {
+                let text = self.doc.annotation_text(wparam).unwrap_or(&[]);
+                io.write_output(text) as isize
+            }
+            AnnotationSetStyle => {
+                self.doc.annotation_set_style(wparam, lparam as i32);
+                0
+            }
+            AnnotationGetStyle => self.doc.annotation_style(wparam) as isize,
+            AnnotationSetStyles => {
+                // Upstream: wParam = line, lParam = styles buffer.
+                let styles = sized_input(io, usize::MAX);
+                self.doc.annotation_set_styles(wparam, styles);
+                0
+            }
+            AnnotationGetStyles => {
+                let styles = self.doc.annotation_styles(wparam).unwrap_or(&[]);
+                io.write_output(styles) as isize
+            }
+            AnnotationGetLines => self.doc.annotation_lines(wparam) as isize,
+            AnnotationClearAll => {
+                self.doc.annotation_clear_all();
+                0
+            }
+            AnnotationSetVisible => {
+                self.doc.annotation_set_visible(wparam as i32);
+                0
+            }
+            AnnotationGetVisible => self.doc.annotation_visible() as isize,
         }
     }
 }

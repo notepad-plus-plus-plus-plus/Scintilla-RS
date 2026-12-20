@@ -150,6 +150,17 @@ pub enum Message {
     // ---- Positions and tags ------------------------------------------
     GetTag = 2616,
     PositionRelative = 2670,
+    // ---- Annotations --------------------------------------------------
+    AnnotationSetText = 2540,
+    AnnotationGetText = 2541,
+    AnnotationSetStyle = 2542,
+    AnnotationGetStyle = 2543,
+    AnnotationSetStyles = 2544,
+    AnnotationGetStyles = 2545,
+    AnnotationGetLines = 2546,
+    AnnotationClearAll = 2547,
+    AnnotationSetVisible = 2548,
+    AnnotationGetVisible = 2549,
 }
 
 impl Message {
@@ -284,6 +295,16 @@ impl Message {
         Message::IndicatorEnd,
         Message::GetTag,
         Message::PositionRelative,
+        Message::AnnotationSetText,
+        Message::AnnotationGetText,
+        Message::AnnotationSetStyle,
+        Message::AnnotationGetStyle,
+        Message::AnnotationSetStyles,
+        Message::AnnotationGetStyles,
+        Message::AnnotationGetLines,
+        Message::AnnotationClearAll,
+        Message::AnnotationSetVisible,
+        Message::AnnotationGetVisible,
     ];
 
     /// The upstream message number.
@@ -428,6 +449,16 @@ impl Message {
             Self::IndicatorEnd => "SCI_INDICATOREND",
             Self::GetTag => "SCI_GETTAG",
             Self::PositionRelative => "SCI_POSITIONRELATIVE",
+            Self::AnnotationSetText => "SCI_ANNOTATIONSETTEXT",
+            Self::AnnotationGetText => "SCI_ANNOTATIONGETTEXT",
+            Self::AnnotationSetStyle => "SCI_ANNOTATIONSETSTYLE",
+            Self::AnnotationGetStyle => "SCI_ANNOTATIONGETSTYLE",
+            Self::AnnotationSetStyles => "SCI_ANNOTATIONSETSTYLES",
+            Self::AnnotationGetStyles => "SCI_ANNOTATIONGETSTYLES",
+            Self::AnnotationGetLines => "SCI_ANNOTATIONGETLINES",
+            Self::AnnotationClearAll => "SCI_ANNOTATIONCLEARALL",
+            Self::AnnotationSetVisible => "SCI_ANNOTATIONSETVISIBLE",
+            Self::AnnotationGetVisible => "SCI_ANNOTATIONGETVISIBLE",
         }
     }
 }
