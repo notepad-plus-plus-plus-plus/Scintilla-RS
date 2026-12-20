@@ -444,15 +444,44 @@ impl Editor {
                 .line_end_position(self.doc.line_from_position(pos))
                 .unwrap_or(pos),
             NavCommand::VCHome => vchome_position(&self.doc, pos),
+            NavCommand::CharLeft => self.doc.position_before(pos),
+            NavCommand::CharRight => self.doc.position_after(pos),
+            NavCommand::DocumentStart => 0,
+            NavCommand::DocumentEnd => self.doc.len(),
+            NavCommand::LineUp => self.line_move_position(pos, -1),
+            NavCommand::LineDown => self.line_move_position(pos, 1),
         }
     }
 
-    /// Moves the caret for a movement message: the caret moves, the anchor
-    /// follows (upstream collapses to `SelectionRange(spCaret)`).
-    fn move_caret_by_command(&mut self, command: NavCommand) {
-        let caret = self.sel.caret();
-        let new_caret = self.navigation_position(command, caret);
-        self.set_sel_raw(new_caret, new_caret);
+    /// Vertical line movement keeping the byte column (upstream keeps the
+    /// visual column, which depends on the view; the engine clamps to the
+    /// destination line's end). Movement stops at the first and last lines.
+    fn line_move_position(&self, pos: usize, delta: isize) -> usize {
+        let line = self.doc.line_from_position(pos);
+        let new_line = line as isize + delta;
+        if new_line < 0 || new_line as usize >= self.doc.line_count() {
+            return pos;
+        }
+        let new_line = new_line as usize;
+        let column = pos - self.doc.line_start(line).unwrap_or(0);
+        let new_start = self.doc.line_start(new_line).unwrap_or(0);
+        let new_end = self.doc.line_end_position(new_line).unwrap_or(new_start);
+        (new_start + column).min(new_end)
+    }
+
+    /// Moves every selection for a movement message (upstream `PositionMove`
+    /// applies the command to all selections): the caret moves per range and
+    /// the anchor follows unless the movement extends the selection.
+    fn move_all_carets(&mut self, command: NavCommand, extends: bool) {
+        let mut new_ranges: Vec<SelectionRange> = Vec::with_capacity(self.sel.count());
+        for r in 0..self.sel.count() {
+            let range = self.sel.range(r).unwrap();
+            let new_caret = self.navigation_position(command, range.caret);
+            let anchor = if extends { range.anchor } else { new_caret };
+            new_ranges.push(SelectionRange::new(anchor, new_caret));
+        }
+        self.sel.set_ranges(new_ranges);
+        self.main_repositioned = true;
     }
 
     // ------------------------------------------------------------------
@@ -972,40 +1001,116 @@ impl Editor {
             }
 
             // ---- Caret movement by word and line ----------------------
+            CharLeft => {
+                self.move_all_carets(NavCommand::CharLeft, false);
+                0
+            }
+            CharLeftExtend => {
+                self.move_all_carets(NavCommand::CharLeft, true);
+                0
+            }
+            CharRight => {
+                self.move_all_carets(NavCommand::CharRight, false);
+                0
+            }
+            CharRightExtend => {
+                self.move_all_carets(NavCommand::CharRight, true);
+                0
+            }
+            LineUp => {
+                self.move_all_carets(NavCommand::LineUp, false);
+                0
+            }
+            LineUpExtend => {
+                self.move_all_carets(NavCommand::LineUp, true);
+                0
+            }
+            LineDown => {
+                self.move_all_carets(NavCommand::LineDown, false);
+                0
+            }
+            LineDownExtend => {
+                self.move_all_carets(NavCommand::LineDown, true);
+                0
+            }
             WordLeft => {
-                self.move_caret_by_command(NavCommand::WordLeft);
+                self.move_all_carets(NavCommand::WordLeft, false);
+                0
+            }
+            WordLeftExtend => {
+                self.move_all_carets(NavCommand::WordLeft, true);
                 0
             }
             WordRight => {
-                self.move_caret_by_command(NavCommand::WordRight);
+                self.move_all_carets(NavCommand::WordRight, false);
+                0
+            }
+            WordRightExtend => {
+                self.move_all_carets(NavCommand::WordRight, true);
                 0
             }
             WordLeftEnd => {
-                self.move_caret_by_command(NavCommand::WordLeftEnd);
+                self.move_all_carets(NavCommand::WordLeftEnd, false);
                 0
             }
             WordRightEnd => {
-                self.move_caret_by_command(NavCommand::WordRightEnd);
+                self.move_all_carets(NavCommand::WordRightEnd, false);
                 0
             }
             WordPartLeft => {
-                self.move_caret_by_command(NavCommand::WordPartLeft);
+                self.move_all_carets(NavCommand::WordPartLeft, false);
                 0
             }
             WordPartRight => {
-                self.move_caret_by_command(NavCommand::WordPartRight);
+                self.move_all_carets(NavCommand::WordPartRight, false);
                 0
             }
             Home => {
-                self.move_caret_by_command(NavCommand::Home);
+                self.move_all_carets(NavCommand::Home, false);
                 0
             }
             LineEnd => {
-                self.move_caret_by_command(NavCommand::LineEnd);
+                self.move_all_carets(NavCommand::LineEnd, false);
                 0
             }
             VCHome => {
-                self.move_caret_by_command(NavCommand::VCHome);
+                self.move_all_carets(NavCommand::VCHome, false);
+                0
+            }
+            VCHomeExtend => {
+                self.move_all_carets(NavCommand::VCHome, true);
+                0
+            }
+            WordLeftEndExtend => {
+                self.move_all_carets(NavCommand::WordLeftEnd, true);
+                0
+            }
+            WordRightEndExtend => {
+                self.move_all_carets(NavCommand::WordRightEnd, true);
+                0
+            }
+            WordPartLeftExtend => {
+                self.move_all_carets(NavCommand::WordPartLeft, true);
+                0
+            }
+            WordPartRightExtend => {
+                self.move_all_carets(NavCommand::WordPartRight, true);
+                0
+            }
+            HomeExtend => {
+                self.move_all_carets(NavCommand::Home, true);
+                0
+            }
+            LineEndExtend => {
+                self.move_all_carets(NavCommand::LineEnd, true);
+                0
+            }
+            DocumentStartExtend => {
+                self.move_all_carets(NavCommand::DocumentStart, true);
+                0
+            }
+            DocumentEndExtend => {
+                self.move_all_carets(NavCommand::DocumentEnd, true);
                 0
             }
             DocumentStart => {
@@ -1564,6 +1669,10 @@ impl Editor {
 /// Navigation commands shared by movement messages (`PositionMove` upstream).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavCommand {
+    CharLeft,
+    CharRight,
+    LineUp,
+    LineDown,
     WordLeft,
     WordRight,
     WordLeftEnd,
@@ -1573,6 +1682,8 @@ enum NavCommand {
     Home,
     LineEnd,
     VCHome,
+    DocumentStart,
+    DocumentEnd,
 }
 
 /// Character classes for word navigation, mirroring the upstream

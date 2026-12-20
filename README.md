@@ -130,6 +130,13 @@ bundled with Notepad++):
   overlapping addition trims to an empty caret like upstream
   `TrimSelection`. Also `SCI_COUNTCHARACTERS` (decoded characters, ends
   snapped to boundaries).
+- Caret movement: the full character / word / line / home / document
+  movement family including every `*EXTEND` variant (`SCI_CHARLEFTEXTEND`,
+  `SCI_WORDLEFTENDEXTEND`, `SCI_VCHOMEEXTEND`, …), and movement applies to
+  **every** selection like upstream `PositionMove` — each caret moves
+  independently, extend variants keep their own anchor. Vertical movement
+  keeps the byte column clamped to the destination line's end (upstream
+  keeps the pixel column, which is view state).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -153,9 +160,7 @@ bundled with Notepad++):
   verified.
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
-typing with multiple selections for the navigation and deletion commands
-(ReplaceSel types into every selection; movement still operates on the
-main range), rectangular selection geometry, virtual space, indicator
+rectangular selection geometry, virtual space, indicator
 hover styles and stroke widths, annotation
 rendering (storage is engine-side), Unicode case conversion beyond ASCII
 (non-ASCII bytes are left unchanged),
