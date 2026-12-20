@@ -562,7 +562,6 @@ impl Message {
             Self::LineEndExtend => "SCI_LINEENDEXTEND",
             Self::DocumentStartExtend => "SCI_DOCUMENTSTARTEXTEND",
             Self::DocumentEndExtend => "SCI_DOCUMENTENDEXTEND",
-            Self::WordRight => "SCI_WORDRIGHT",
             Self::WordLeftEnd => "SCI_WORDLEFTEND",
             Self::WordLeftEndExtend => "SCI_WORDLEFTENDEXTEND",
             Self::WordRightEnd => "SCI_WORDRIGHTEND",
