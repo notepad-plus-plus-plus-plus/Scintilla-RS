@@ -19,7 +19,6 @@ fn send_text(editor: &mut Editor, msg: u32, wparam: usize, lparam: isize, text: 
 fn setup(editor: &mut Editor) {
     send_text(editor, 2181, 0, 0, b"abc def\n\tfoo bar\n\n\0");
     send(editor, 2031, 2, 0); // LF
-    send(editor, 2153, 2, 0); // SetEOLMode LF
     send(editor, 2036, 4, 0); // SetTabWidth 4
 }
 

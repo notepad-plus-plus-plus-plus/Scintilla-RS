@@ -113,6 +113,13 @@ pub struct Editor {
     edge_column: isize,
     edge_mode: i32,
     edge_colour: u32,
+    /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
+    /// to the OS clipboard if it wants shared state.
+    clipboard: Vec<u8>,
+    /// `SCI_SETPASTECONVERTENDINGS` flag (default true, like upstream).
+    paste_convert_endings: bool,
+    /// `SCI_SETCOPYSEPARATOR` bytes appended between copied lines.
+    copy_separator: Vec<u8>,
     /// `SCI_SETDEFAULTFOLDDISPLAYTEXT` bytes.
     default_fold_display_text: Vec<u8>,
     /// Queued `SCN_NEEDSHOWN` events: (first line, line count).
@@ -171,6 +178,9 @@ impl Editor {
             edge_column: 0,
             edge_mode: 0,
             edge_colour: 0,
+            clipboard: Vec::new(),
+            paste_convert_endings: true,
+            copy_separator: Vec::new(),
             default_fold_display_text: Vec::new(),
             need_shown: Vec::new(),
             main_repositioned: false,
@@ -721,6 +731,34 @@ impl Editor {
         self.sel.set_ranges(new_ranges);
         self.main_repositioned = true;
         self.automatic_fold_show();
+    }
+
+    /// Whether the main selection is empty.
+    fn sel_is_empty(&self) -> bool {
+        self.sel_ranges().iter().all(|r| r.is_empty())
+    }
+
+    /// Converts every line terminator in `bytes` to the document's EOL
+    /// (upstream `Paste` conversion driven by
+    /// `SCI_SETPASTECONVERTENDINGS`).
+    fn convert_line_endings(&self, bytes: &[u8]) -> Vec<u8> {
+        let eol = self.eol_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\r' {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                out.extend_from_slice(&eol);
+            } else if bytes[i] == b'\n' {
+                out.extend_from_slice(&eol);
+            } else {
+                out.push(bytes[i]);
+            }
+            i += 1;
+        }
+        out
     }
 
     /// The document's line terminator as bytes (upstream `EOLString`).
@@ -1478,6 +1516,88 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Clipboard -----------------------------------------------
+            CanPaste => (!self.clipboard.is_empty()) as isize,
+            Copy => {
+                self.clipboard = self.selected_bytes();
+                0
+            }
+            CopyRange => {
+                let start = self.clamp_pos(wparam as isize);
+                let end = self.clamp_pos(lparam);
+                let (start, end) = (start.min(end), start.max(end));
+                self.clipboard = self.doc.slice_copy(start..end).unwrap_or_default();
+                0
+            }
+            CopyText => {
+                self.clipboard = sized_input(io, wparam).to_vec();
+                0
+            }
+            CopyAllowLine => {
+                // Upstream: an empty selection copies the caret's whole
+                // line including its terminator; otherwise like Copy.
+                if self.sel_is_empty() {
+                    let line = self.doc.line_from_position(self.sel.caret());
+                    let start = self.doc.line_start(line).unwrap_or_default();
+                    let end = self.doc.line_start(line + 1).unwrap_or(self.doc.len());
+                    let mut bytes = self.doc.slice_copy(start..end).unwrap_or_default();
+                    if !self.copy_separator.is_empty() && bytes.last() == Some(&b'\n') {
+                        bytes.extend_from_slice(&self.copy_separator);
+                    }
+                    self.clipboard = bytes;
+                } else {
+                    self.clipboard = self.selected_bytes();
+                }
+                0
+            }
+            Cut | CutAllowLine => {
+                let is_line = message == Message::CutAllowLine;
+                if is_line {
+                    // Mirror CopyAllowLine first, then delete the lines via
+                    // a widened selection.
+                    let caret = self.sel.caret();
+                    if self.sel_is_empty() {
+                        let line = self.doc.line_from_position(caret);
+                        let start = self.doc.line_start(line).unwrap_or_default();
+                        let end = self.doc.line_start(line + 1).unwrap_or(self.doc.len());
+                        self.clipboard = self.doc.slice_copy(start..end).unwrap_or_default();
+                        self.sel.set_ranges(vec![SelectionRange::new(start, end)]);
+                        let _ = self.replace_selection(b"");
+                        return 0;
+                    }
+                }
+                self.clipboard = self.selected_bytes();
+                let _ = self.replace_selection(b"");
+                0
+            }
+            Paste => {
+                let mut bytes = self.clipboard.clone();
+                if self.paste_convert_endings {
+                    bytes = self.convert_line_endings(&bytes);
+                }
+                let _ = self.replace_selection(&bytes);
+                0
+            }
+            Clear => {
+                let _ = self.replace_selection(b"");
+                0
+            }
+            SetPasteConvertEndings => {
+                self.paste_convert_endings = wparam != 0;
+                0
+            }
+            GetPasteConvertEndings => self.paste_convert_endings as isize,
+            SetCopySeparator => {
+                self.copy_separator = nul_terminated_input(io).to_vec();
+                0
+            }
+            GetCopySeparator => {
+                if wparam == 0 {
+                    return self.copy_separator.len() as isize;
+                }
+                io.write_output(&self.copy_separator) as isize
             }
 
             // ---- Indentation and editing commands -------------------------

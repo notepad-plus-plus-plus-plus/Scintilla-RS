@@ -214,6 +214,13 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Clipboard commands with an engine-side clipboard store (the host bridges
+  it to the OS clipboard): `SCI_COPY`/`SCI_PASTE`/`SCI_CUT`/`SCI_CLEAR`,
+  `SCI_COPYRANGE`, `SCI_COPYTEXT` (exactly `wParam` bytes), `SCI_CANPASTE`,
+  `SCI_COPYALLOWLINE`/`SCI_CUTALLOWLINE` (an empty selection takes the
+  caret's whole line including its terminator), `SCI_SETPASTECONVERTENDINGS`
+  (default on: every line terminator in the pasted text is rewritten to the
+  document's EOL mode), and `SCI_SETCOPYSEPARATOR`/`GETCOPYSEPARATOR`.
 - Indentation and editing commands: `SCI_GETCOLUMN` (tab-stop arithmetic),
   `SCI_GETLINEINDENTATION`/`SETLINEINDENTATION`/`GETLINEINDENTPOSITION`
   (upstream `Document::` indentation semantics with
