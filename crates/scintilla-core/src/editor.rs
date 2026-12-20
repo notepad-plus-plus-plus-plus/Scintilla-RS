@@ -15,6 +15,7 @@ use crate::search::{
     find_option, is_word_byte, owned_captures,
 };
 use crate::selection::{SEL_LINES, SEL_RECTANGLE, Selection, SelectionRange};
+use crate::styletable::{MarginTable, MarkerTable, StyleTable};
 
 /// `SCVS_*` option bit (`ScintillaTypes.h`); the user-accessible bit only
 /// affects host-side caret movement, which this engine does not model.
@@ -113,6 +114,12 @@ pub struct Editor {
     edge_column: isize,
     edge_mode: i32,
     edge_colour: u32,
+    /// Style definitions indexed by the document styling bytes.
+    styles: StyleTable,
+    /// Margin definitions (five, upstream `SC_MAX_MARGIN`).
+    margins: MarginTable,
+    /// Marker definitions (32, upstream `MARKER_MAX` + 1).
+    marker_defs: MarkerTable,
     /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
     /// to the OS clipboard if it wants shared state.
     clipboard: Vec<u8>,
@@ -178,6 +185,9 @@ impl Editor {
             edge_column: 0,
             edge_mode: 0,
             edge_colour: 0,
+            styles: StyleTable::default(),
+            margins: MarginTable::default(),
+            marker_defs: MarkerTable::default(),
             clipboard: Vec::new(),
             paste_convert_endings: true,
             copy_separator: Vec::new(),
@@ -1517,6 +1527,152 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Style, margin, and marker definitions --------------------
+            MarkerDefine => {
+                self.marker_defs.get_mut(wparam).symbol = lparam as i32;
+                0
+            }
+            MarkerSetFore => {
+                self.marker_defs.get_mut(wparam).fore = lparam as u32;
+                0
+            }
+            MarkerSetBack => {
+                self.marker_defs.get_mut(wparam).back = lparam as u32;
+                0
+            }
+            MarkerSymbolDefined => self.marker_defs.get(wparam).symbol as isize,
+            StyleClearAll => {
+                self.styles.clear_all();
+                0
+            }
+            StyleResetDefault => {
+                self.styles.reset_default();
+                0
+            }
+            StyleSetFore => {
+                self.styles.get_mut(wparam).fore = lparam as u32;
+                0
+            }
+            StyleGetFore => self.styles.get(wparam).fore as isize,
+            StyleSetBack => {
+                self.styles.get_mut(wparam).back = lparam as u32;
+                0
+            }
+            StyleGetBack => self.styles.get(wparam).back as isize,
+            StyleSetBold => {
+                let bold = lparam != 0;
+                let style = self.styles.get_mut(wparam);
+                style.bold = bold;
+                style.weight = if bold {
+                    crate::styletable::WEIGHT_BOLD
+                } else {
+                    crate::styletable::WEIGHT_NORMAL
+                };
+                0
+            }
+            StyleGetBold => self.styles.get(wparam).bold as isize,
+            StyleSetItalic => {
+                self.styles.get_mut(wparam).italic = lparam != 0;
+                0
+            }
+            StyleGetItalic => self.styles.get(wparam).italic as isize,
+            StyleSetSize => {
+                self.styles.get_mut(wparam).size_fractional =
+                    (lparam.max(0) as i32) * crate::styletable::FONT_SIZE_MULTIPLIER;
+                0
+            }
+            StyleGetSize => {
+                (self.styles.get(wparam).size_fractional / crate::styletable::FONT_SIZE_MULTIPLIER)
+                    as isize
+            }
+            StyleSetSizeFractional => {
+                self.styles.get_mut(wparam).size_fractional = lparam as i32;
+                0
+            }
+            StyleGetSizeFractional => self.styles.get(wparam).size_fractional as isize,
+            StyleSetFont => {
+                self.styles.get_mut(wparam).font = nul_terminated_input(io).to_vec();
+                0
+            }
+            StyleGetFont => {
+                // Upstream: wParam is the style; the length comes back when
+                // there is no output buffer to fill.
+                let font = self.styles.get(wparam).font.clone();
+                if io.output.is_empty() {
+                    return font.len() as isize;
+                }
+                io.write_output(&font) as isize
+            }
+            StyleSetEOLFilled => {
+                self.styles.get_mut(wparam).eol_filled = lparam != 0;
+                0
+            }
+            StyleGetEOLFilled => self.styles.get(wparam).eol_filled as isize,
+            StyleSetUnderline => {
+                self.styles.get_mut(wparam).underline = lparam != 0;
+                0
+            }
+            StyleGetUnderline => self.styles.get(wparam).underline as isize,
+            StyleSetCase => {
+                self.styles.get_mut(wparam).case = lparam as i32;
+                0
+            }
+            StyleGetCase => self.styles.get(wparam).case as isize,
+            StyleSetWeight => {
+                self.styles.get_mut(wparam).weight = lparam as i32;
+                0
+            }
+            StyleGetWeight => self.styles.get(wparam).weight as isize,
+            StyleSetCharacterSet => {
+                self.styles.get_mut(wparam).character_set = lparam as i32;
+                0
+            }
+            StyleSetHotSpot => {
+                self.styles.get_mut(wparam).hotspot = lparam != 0;
+                0
+            }
+            StyleGetHotSpot => self.styles.get(wparam).hotspot as isize,
+            StyleSetCheckMonospaced => {
+                self.styles.get_mut(wparam).check_monospaced = lparam != 0;
+                0
+            }
+            StyleGetCheckMonospaced => self.styles.get(wparam).check_monospaced as isize,
+            SetMarginTypeN => {
+                self.margins.get_mut(wparam).margin_type = lparam as i32;
+                0
+            }
+            GetMarginTypeN => self.margins.get(wparam).margin_type as isize,
+            SetMarginWidthN => {
+                self.margins.get_mut(wparam).width = lparam;
+                0
+            }
+            GetMarginWidthN => self.margins.get(wparam).width,
+            SetMarginMaskN => {
+                self.margins.get_mut(wparam).mask = lparam as u32;
+                0
+            }
+            GetMarginMaskN => self.margins.get(wparam).mask as isize,
+            SetMarginSensitiveN => {
+                self.margins.get_mut(wparam).sensitive = lparam != 0;
+                0
+            }
+            GetMarginSensitiveN => self.margins.get(wparam).sensitive as isize,
+            SetMarginCursorN => {
+                self.margins.get_mut(wparam).cursor = lparam as i32;
+                0
+            }
+            GetMarginCursorN => self.margins.get(wparam).cursor as isize,
+            SetMarginBackN => {
+                self.margins.get_mut(wparam).back = lparam as u32;
+                0
+            }
+            GetMarginBackN => self.margins.get(wparam).back as isize,
+            SetMargins => {
+                self.margins.set_visible_count(wparam);
+                0
+            }
+            GetMargins => self.margins.visible_count() as isize,
 
             // ---- Clipboard -----------------------------------------------
             CanPaste => (!self.clipboard.is_empty()) as isize,

@@ -214,6 +214,16 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Style, margin, and marker definition tables (`styletable.rs`): the
+  `SCI_STYLESET*`/`SCI_STYLEGET*` family over a 256-entry table (fore/back,
+  bold driving `SC_WEIGHT_*`, italic, fractional sizes with
+  `SC_FONT_SIZE_MULTIPLIER`, font names via the `StringResult` convention,
+  EOL-filled, underline, `SC_CASE_*`, character set, hotspot,
+  check-monospaced), `SCI_STYLECLEARALL` (copies the default style
+  everywhere) and `SCI_STYLERESETDEFAULT`, `SCI_MARKERDEFINE`/
+  `SCI_MARKERSETFORE`/`SCI_MARKERSETBACK`/`SCI_MARKERSYMBOLDEFINED` over 32
+  marker definitions, and the full `SCI_SETMARGIN*N`/`SCI_GETMARGIN*N`
+  family plus `SCI_SETMARGINS`/`SCI_GETMARGINS` over the five-margin table.
 - Clipboard commands with an engine-side clipboard store (the host bridges
   it to the OS clipboard): `SCI_COPY`/`SCI_PASTE`/`SCI_CUT`/`SCI_CLEAR`,
   `SCI_COPYRANGE`, `SCI_COPYTEXT` (exactly `wParam` bytes), `SCI_CANPASTE`,
