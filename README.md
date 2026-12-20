@@ -92,6 +92,12 @@ bundled with Notepad++):
   Document edits move additional ranges by the upstream
   `MoveForInsertDelete` rule (start side moves at the insertion point,
   deletions clamp inside the span). Virtual space positions are always zero.
+- Line operations and case: `SCI_MOVESELECTEDLINESUP` / `DOWN` (the
+  selected-line block swaps with the neighbouring line, upstream bail
+  conditions and EOL conservation included), `SCI_LOWERCASE` /
+  `SCI_UPPERCASE` (ASCII-exact mapping; non-ASCII bytes unchanged), and
+  `SCI_SELECTIONDUPLICATE` (copies the selection, or the caret's line when
+  the selection is empty — upstream `Duplicate(false)`).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -118,7 +124,8 @@ bundled with Notepad++):
 typing with multiple selections and rectangular selection geometry
 (the ranges shift with edits but commands operate on the main range),
 virtual space, indicator hover styles and stroke widths, annotation
-rendering (storage is engine-side),
+rendering (storage is engine-side), Unicode case conversion beyond ASCII
+(non-ASCII bytes are left unchanged),
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
 to Lexilla-RS), change history, overtype, virtual space, DBCS encodings, and
 the majority of the ~800 upstream messages.

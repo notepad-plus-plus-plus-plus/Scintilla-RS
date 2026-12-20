@@ -192,6 +192,12 @@ pub enum Message {
     GetVirtualSpaceOptions = 2597,
     SetRectangularSelectionModifier = 2598,
     GetRectangularSelectionModifier = 2599,
+    // ---- Line operations and case --------------------------------------
+    LowerCase = 2340,
+    UpperCase = 2341,
+    SelectionDuplicate = 2469,
+    MoveSelectedLinesUp = 2620,
+    MoveSelectedLinesDown = 2621,
 }
 
 impl Message {
@@ -366,6 +372,11 @@ impl Message {
         Message::GetVirtualSpaceOptions,
         Message::SetRectangularSelectionModifier,
         Message::GetRectangularSelectionModifier,
+        Message::LowerCase,
+        Message::UpperCase,
+        Message::SelectionDuplicate,
+        Message::MoveSelectedLinesUp,
+        Message::MoveSelectedLinesDown,
     ];
 
     /// The upstream message number.
@@ -550,6 +561,11 @@ impl Message {
             Self::GetVirtualSpaceOptions => "SCI_GETVIRTUALSPACEOPTIONS",
             Self::SetRectangularSelectionModifier => "SCI_SETRECTANGULARSELECTIONMODIFIER",
             Self::GetRectangularSelectionModifier => "SCI_GETRECTANGULARSELECTIONMODIFIER",
+            Self::LowerCase => "SCI_LOWERCASE",
+            Self::UpperCase => "SCI_UPPERCASE",
+            Self::SelectionDuplicate => "SCI_SELECTIONDUPLICATE",
+            Self::MoveSelectedLinesUp => "SCI_MOVESELECTEDLINESUP",
+            Self::MoveSelectedLinesDown => "SCI_MOVESELECTEDLINESDOWN",
         }
     }
 }

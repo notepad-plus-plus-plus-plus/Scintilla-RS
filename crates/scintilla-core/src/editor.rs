@@ -169,6 +169,155 @@ impl Editor {
         self.sel.set_anchor(anchor);
     }
 
+    /// The selected-line block for line operations (upstream `MoveSelectedLines`
+    /// pre-processing): the block starts at its first line's beginning and ends
+    /// at the beginning of the following line; `append_eol` is set when the
+    /// block reaches the document end without a terminator.
+    fn selected_line_block(&self) -> (usize, usize, bool) {
+        let range = self.sel.range_main();
+        let selection_start = range.start();
+        let selection_end = range.end();
+        let start_line = self.doc.line_from_position(selection_start);
+        let start = self.doc.line_start(start_line).unwrap_or(0);
+        let end_line = self.doc.line_from_position(selection_end);
+        let mut end = selection_end;
+        let mut append_eol = false;
+        let line_start_of_end = self.doc.line_start(end_line).unwrap_or(selection_end);
+        if selection_end > line_start_of_end || start == selection_end {
+            end = self.doc.line_start(end_line + 1).unwrap_or(self.doc.len());
+            append_eol = end == self.doc.len() && self.doc.line_from_position(end) == end_line;
+        }
+        (start, end, append_eol)
+    }
+
+    /// Upstream `MoveSelectedLines`: swaps the selected-line block with the
+    /// line above (`delta < 0`) or below (`delta > 0`), keeping the selection
+    /// on the moved block.
+    fn move_selected_lines(&mut self, delta: isize) {
+        let doc_len = self.doc.len();
+        let (start, end, append_eol) = self.selected_line_block();
+        let end_line = self.doc.line_from_position(end);
+        let doc_end_line_empty = self.doc.line_start(end_line).unwrap_or(doc_len) == doc_len;
+        if (start == 0 && delta < 0)
+            || (end == doc_len && delta > 0 && !doc_end_line_empty)
+            || (start == end && !(delta < 0 && doc_end_line_empty && end == doc_len))
+        {
+            return;
+        }
+        let eol = String::from_utf8_lossy(self.doc.eol_mode().bytes()).into_owned();
+        let block = self.doc.slice_copy(start..end).unwrap_or_default();
+        let mut block_text = String::from_utf8_lossy(&block).into_owned();
+        if append_eol {
+            block_text.push_str(&eol);
+        }
+        self.doc.begin_undo_action();
+        if delta < 0 {
+            let above_line = self.doc.line_from_position(start) - 1;
+            let dest = self.doc.line_start(above_line).unwrap_or(0);
+            // When the block lacks its own terminator, the line above loses
+            // its EOL to the moved block (upstream grabs `start - 1`).
+            let grab = if append_eol { 1 } else { 0 };
+            let above = self.doc.slice_copy(dest..start - grab).unwrap_or_default();
+            let above = String::from_utf8_lossy(&above).into_owned();
+            let _ = self
+                .doc
+                .replace_range(dest..end, &(block_text.clone() + &above));
+            self.set_sel_raw(dest + block_text.len(), dest);
+        } else {
+            let below_end = self.doc.line_start(end_line + 1).unwrap_or(doc_len);
+            let below = self.doc.slice_copy(end..below_end).unwrap_or_default();
+            let below = String::from_utf8_lossy(&below).into_owned();
+            if below.is_empty() && !append_eol && end == below_end {
+                // Nothing below the block: the document cannot change and the
+                // caret moves onto the empty end line (upstream net effect).
+                self.doc.end_undo_action();
+                self.set_sel_raw(below_end, below_end);
+                return;
+            }
+            let (replacement, moved) = if !below.is_empty() && !below.ends_with('\n') {
+                // The last line has no terminator: it moves between the two
+                // parts, so the block gives up its own trailing EOL
+                // (upstream net effect when the selection reaches the last
+                // line's start).
+                let body = block_text
+                    .strip_suffix(&eol)
+                    .unwrap_or(&block_text)
+                    .to_owned();
+                let text = below.clone() + &eol + &body;
+                (text, body)
+            } else {
+                let text = below.clone() + &block_text;
+                (text, block_text.clone())
+            };
+            let _ = self.doc.replace_range(start..below_end, &replacement);
+            let new_start = start
+                + below.len()
+                + if moved.len() != block_text.len() {
+                    eol.len()
+                } else {
+                    0
+                };
+            self.set_sel_raw(new_start + moved.len(), new_start);
+        }
+        self.doc.end_undo_action();
+    }
+
+    /// Upstream `ChangeCaseOfSelection` for the main range. Case mapping is
+    /// ASCII-exact; non-ASCII bytes are left unchanged (the upstream Unicode
+    /// case tables are not ported).
+    fn change_case_of_selection(&mut self, upper: bool) {
+        let range = self.sel.range_main();
+        if range.is_empty() {
+            return;
+        }
+        let (start, end) = (range.start(), range.end());
+        let text = match self.doc.slice_copy(start..end) {
+            Ok(text) => text,
+            Err(_) => return,
+        };
+        let mapped: Vec<u8> = text
+            .iter()
+            .map(|&b| match (upper, b) {
+                (true, b'a'..=b'z') => b - 32,
+                (false, b'A'..=b'Z') => b + 32,
+                _ => b,
+            })
+            .collect();
+        if mapped == text {
+            return;
+        }
+        // Trim the common prefix and suffix; the replacement only touches the
+        // differing middle. Length is preserved (byte-for-byte mapping).
+        let mut prefix = 0;
+        while prefix < text.len() && text[prefix] == mapped[prefix] {
+            prefix += 1;
+        }
+        let mut suffix = 0;
+        while suffix < text.len() - prefix
+            && text[text.len() - 1 - suffix] == mapped[mapped.len() - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        let middle =
+            String::from_utf8(mapped[prefix..mapped.len() - suffix].to_vec()).unwrap_or_default();
+        self.doc.begin_undo_action();
+        let _ = self
+            .doc
+            .replace_range(start + prefix..end - suffix, &middle);
+        self.doc.end_undo_action();
+        // Upstream restores the captured range, moving only the end side by
+        // the size difference of the replaced middle.
+        let mid_len = (end - suffix) - (start + prefix);
+        let diff = middle.len() as isize - mid_len as isize;
+        let (mut anchor, mut caret) = (range.anchor, range.caret);
+        if anchor > caret {
+            anchor = (anchor as isize + diff).max(0) as usize;
+        } else {
+            caret = (caret as isize + diff).max(0) as usize;
+        }
+        self.set_sel_raw(anchor, caret);
+    }
+
     fn word_chars(&self) -> [bool; 256] {
         match &self.word_chars_override {
             Some(table) => *table,
@@ -1174,6 +1323,47 @@ impl Editor {
                 0
             }
             GetRectangularSelectionModifier => self.rectangular_selection_modifier as isize,
+
+            // ---- Line operations and case ------------------------------
+            LowerCase => {
+                self.change_case_of_selection(false);
+                0
+            }
+            UpperCase => {
+                self.change_case_of_selection(true);
+                0
+            }
+            MoveSelectedLinesUp => {
+                self.move_selected_lines(-1);
+                0
+            }
+            MoveSelectedLinesDown => {
+                self.move_selected_lines(1);
+                0
+            }
+            // Upstream `Duplicate(false)`: an empty selection duplicates the
+            // caret's line, a non-empty selection inserts a copy after itself.
+            SelectionDuplicate => {
+                let range = self.sel.range_main();
+                let eol = String::from_utf8_lossy(self.doc.eol_mode().bytes()).into_owned();
+                self.doc.begin_undo_action();
+                if range.is_empty() {
+                    let line = self.doc.line_from_position(range.caret);
+                    let start = self.doc.line_start(line).unwrap_or(0);
+                    let end = self.doc.line_end_position(line).unwrap_or(start);
+                    let text = self.doc.slice_copy(start..end).unwrap_or_default();
+                    let _ = self.doc.insert_bytes(end, eol.as_bytes());
+                    let _ = self.doc.insert_bytes(end + eol.len(), &text);
+                } else {
+                    let text = self
+                        .doc
+                        .slice_copy(range.start()..range.end())
+                        .unwrap_or_default();
+                    let _ = self.doc.insert_bytes(range.end(), &text);
+                }
+                self.doc.end_undo_action();
+                0
+            }
         }
     }
 }
