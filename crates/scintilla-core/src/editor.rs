@@ -93,6 +93,14 @@ pub struct Editor {
     fold_flags: i32,
     /// `SCI_FOLDDISPLAYTEXTSETSTYLE` value.
     fold_display_text_style: i32,
+    /// `SCI_SETIDLESTYLING` value (stored; the host drives styling).
+    idle_styling: i32,
+    /// `SCI_MULTIEDGEADDLINE` entries: (line, column) pairs.
+    multi_edges: Vec<(isize, i32)>,
+    /// `SCI_SETMOUSEWHEELCAPTURES` flag.
+    mouse_wheel_captures: bool,
+    /// `SCI_SETTABDRAWMODE` value (view draw mode; stored).
+    tab_draw_mode: i32,
     /// `SCI_SETDEFAULTFOLDDISPLAYTEXT` bytes.
     default_fold_display_text: Vec<u8>,
     /// Queued `SCN_NEEDSHOWN` events: (first line, line count).
@@ -140,6 +148,10 @@ impl Editor {
             automatic_fold: 0,
             fold_flags: 0,
             fold_display_text_style: 0,
+            idle_styling: 0,
+            multi_edges: Vec::new(),
+            mouse_wheel_captures: true,
+            tab_draw_mode: 0,
             default_fold_display_text: Vec::new(),
             need_shown: Vec::new(),
             main_repositioned: false,
@@ -1227,6 +1239,73 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Indicators, edges, misc view state ----------------------
+            IndicSetHoverStyle => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.hover_style = lparam as i32);
+                0
+            }
+            IndicGetHoverStyle => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(-1, |a| a.hover_style as isize),
+            IndicSetHoverFore => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.hover_fore = lparam as u32);
+                0
+            }
+            IndicGetHoverFore => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(0, |a| a.hover_fore as isize),
+            IndicSetFlags => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.flags = lparam as i32);
+                0
+            }
+            IndicGetFlags => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(0, |a| a.flags as isize),
+            IsRangeWord => {
+                // Upstream `Editor::IsRangeWord`: every byte a word byte and
+                // the neighbours outside the range not word bytes.
+                let start = wparam;
+                let end = (lparam.max(0) as usize).min(self.doc.len());
+                let words = self.word_chars();
+                let inside = start < end
+                    && (start..end)
+                        .all(|pos| crate::search::is_word_byte(self.doc.byte_at(pos), &words));
+                let prev_word =
+                    start > 0 && crate::search::is_word_byte(self.doc.byte_at(start - 1), &words);
+                let next_word = end < self.doc.len()
+                    && crate::search::is_word_byte(self.doc.byte_at(end), &words);
+                (inside && !prev_word && !next_word) as isize
+            }
+            SetIdleStyling => {
+                self.idle_styling = wparam as i32;
+                0
+            }
+            GetIdleStyling => self.idle_styling as isize,
+            MultiEdgeAddLine => {
+                self.multi_edges.push((lparam, wparam as i32));
+                0
+            }
+            MultiEdgeClearAll => {
+                self.multi_edges.clear();
+                0
+            }
+            SetMouseWheelCaptures => {
+                self.mouse_wheel_captures = wparam != 0;
+                0
+            }
+            GetMouseWheelCaptures => self.mouse_wheel_captures as isize,
+            GetTabDrawMode => self.tab_draw_mode as isize,
+            SetTabDrawMode => {
+                self.tab_draw_mode = wparam as i32;
+                0
             }
 
             // ---- Folding -------------------------------------------------

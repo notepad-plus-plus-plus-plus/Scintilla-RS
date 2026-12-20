@@ -27,6 +27,12 @@ pub struct IndicatorAttributes {
     pub fore: u32,
     /// Draw under the text instead of over it.
     pub under: bool,
+    /// Hover style (`SCI_INDICSETHOVERSTYLE`; defaults to the plain style).
+    pub hover_style: i32,
+    /// Hover fill colour as `0xRRGGBB` (`SCI_INDICSETHOVERFORE`).
+    pub hover_fore: u32,
+    /// `SCI_INDICSETFLAGS` bits (squash/outline behaviour for the view).
+    pub flags: i32,
 }
 
 #[derive(Debug, Default)]

@@ -208,6 +208,12 @@ bundled with Notepad++):
   line's fold level so the inserted lines stay hidden and
   `SCN_NEEDSHOWN`-shaped touches are queued for the host via
   `Editor::take_need_shown()`.
+- Indicator hover and flags (`SCI_INDICSETHOVERSTYLE`/`GETHOVERSTYLE`,
+  `SCI_INDICSETHOVERFORE`/`GETHOVERFORE`, `SCI_INDICSETFLAGS`/`GETFLAGS`),
+  `SCI_ISRANGEWORD` (a full word boundary check over the engine's word
+  character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
+  `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
+  `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
