@@ -5,8 +5,10 @@
 //! ([`MessageIO`]) that supplies edit bytes and receives text. A future C-ABI
 //! crate maps raw pointers onto the same adapter, keeping the boundary small.
 
+use crate::autoc::AutoComplete;
 use crate::document::{Document, EolMode, Error as DocError};
 use crate::messages::Message;
+use crate::notification::{AutoCNotification, autoc_codes};
 use crate::notification::{Modification, modification_flags};
 use crate::search::{
     compile_regex, default_word_chars, expand_replacement, find_backward, find_forward,
@@ -77,6 +79,8 @@ pub struct Editor {
     selection_hidden: bool,
     /// `SCI_SETEVENTMASK` value; the host filters notifications with it.
     event_mask: i32,
+    /// The AutoComplete state machine (`SCI_AUTOCSHOW` and friends).
+    autoc: AutoComplete,
     /// True when the current dispatch already repositioned the main range
     /// (the tail edit shift then leaves it alone).
     main_repositioned: bool,
@@ -85,6 +89,7 @@ pub struct Editor {
     ranges_final: bool,
     /// Notifications drained from the document, awaiting the host.
     notifications: Vec<Modification>,
+    autoc_notifications: Vec<AutoCNotification>,
 }
 
 impl Default for Editor {
@@ -113,9 +118,11 @@ impl Editor {
             overtype: false,
             selection_hidden: false,
             event_mask: 0,
+            autoc: AutoComplete::default(),
             main_repositioned: false,
             ranges_final: false,
             notifications: Vec::new(),
+            autoc_notifications: Vec::new(),
         }
     }
 
@@ -123,6 +130,12 @@ impl Editor {
     /// (upstream `SCN_MODIFIED` and friends).
     pub fn take_notifications(&mut self) -> Vec<Modification> {
         std::mem::take(&mut self.notifications)
+    }
+    /// Drains the AutoComplete-family notifications
+    /// (`SCN_AUTOCSELECTION`, `SCN_AUTOCCOMPLETED`, `SCN_AUTOCCANCELLED`,
+    /// `SCN_USERLISTSELECTION`).
+    pub fn take_autoc_notifications(&mut self) -> Vec<AutoCNotification> {
+        std::mem::take(&mut self.autoc_notifications)
     }
 
     /// The queued notifications without draining them.
@@ -1153,6 +1166,125 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- AutoComplete -------------------------------------------
+            AutoCShow => {
+                let list = nul_terminated_input(io);
+                let list = String::from_utf8_lossy(list).into_owned();
+                let caret = self.sel.caret();
+                self.autoc.show(wparam, caret, &list);
+                0
+            }
+            AutoCCancel => {
+                if let Some(note) = self.autoc.cancel() {
+                    self.autoc_notifications.push(note);
+                }
+                0
+            }
+            AutoCActive => self.autoc.active as isize,
+            AutoCPosStart => self.autoc.pos_start as isize,
+            AutoCComplete => {
+                // Replace the typed prefix with the selected item.
+                if !self.autoc.active {
+                    return 0;
+                }
+                let text = match self.autoc.current_text() {
+                    Some(text) => text.to_owned(),
+                    None => return 0,
+                };
+                let start = self.autoc.pos_start;
+                let caret = self.sel.caret();
+                self.autoc_notifications.push(AutoCNotification {
+                    code: autoc_codes::AUTOCSELECTION,
+                    text: text.clone(),
+                    position: start,
+                    list_type: self.autoc.list_type,
+                });
+                self.doc.begin_undo_action();
+                if caret > start {
+                    let _ = self.doc.delete_range(start..caret);
+                }
+                let _ = self.doc.insert_bytes(start, text.as_bytes());
+                self.doc.end_undo_action();
+                self.set_sel_raw(start + text.len(), start + text.len());
+                self.autoc_notifications.push(AutoCNotification {
+                    code: autoc_codes::AUTOCCOMPLETED,
+                    text,
+                    position: start,
+                    list_type: self.autoc.list_type,
+                });
+                self.autoc.active = false;
+                0
+            }
+            AutoCStops => {
+                self.autoc.stops = String::from_utf8_lossy(sized_input(io, wparam)).into_owned();
+                0
+            }
+            AutoCSetSeparator => {
+                self.autoc.separator = char::from_u32(wparam as u32).unwrap_or(' ');
+                0
+            }
+            AutoCGetSeparator => self.autoc.separator as u32 as isize,
+            AutoCSelect => {
+                let prefix = String::from_utf8_lossy(sized_input(io, wparam)).into_owned();
+                if self.autoc.active {
+                    self.autoc.select(&prefix);
+                }
+                0
+            }
+            AutoCSetCancelAtStart => {
+                self.autoc.cancel_at_start = wparam != 0;
+                0
+            }
+            AutoCGetCancelAtStart => self.autoc.cancel_at_start as isize,
+            AutoCSetFillUps => {
+                self.autoc.fillups = String::from_utf8_lossy(sized_input(io, wparam)).into_owned();
+                0
+            }
+            AutoCSetChooseSingle => {
+                self.autoc.choose_single = wparam != 0;
+                0
+            }
+            AutoCGetChooseSingle => self.autoc.choose_single as isize,
+            AutoCSetIgnoreCase => {
+                self.autoc.ignore_case = wparam != 0;
+                0
+            }
+            AutoCGetIgnoreCase => self.autoc.ignore_case as isize,
+            UserListShow => {
+                let list = nul_terminated_input(io);
+                let list = String::from_utf8_lossy(list).into_owned();
+                self.autoc.list = list
+                    .split(self.autoc.separator)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                self.autoc.list_type = wparam as i32;
+                self.autoc.active = false;
+                self.autoc_notifications.push(AutoCNotification {
+                    code: autoc_codes::USERLISTSELECTION,
+                    text: String::new(),
+                    position: self.sel.caret(),
+                    list_type: wparam as i32,
+                });
+                0
+            }
+            AutoCSetAutoHide => {
+                self.autoc.auto_hide = wparam != 0;
+                0
+            }
+            AutoCGetAutoHide => self.autoc.auto_hide as isize,
+            AutoCGetCurrent => self.autoc.current as isize,
+            AutoCGetCurrentText => {
+                // wparam is the buffer size; write the item NUL-terminated.
+                let text = self.autoc.current_text().unwrap_or("");
+                io.write_output(text.as_bytes()) as isize
+            }
+            AutoCSetOrder => {
+                self.autoc.order = wparam as i32;
+                0
+            }
+            AutoCGetOrder => self.autoc.order as isize,
 
             // ---- Container and navigation leftovers ---------------------
             GetUndoCollection => self.doc.is_collecting_undo() as isize,

@@ -170,6 +170,17 @@ bundled with Notepad++):
   `Document::DeleteChars` route), and `SCI_CHANGEINSERTION` (rewrites the
   last insertion's undo record only — the document text is the container's
   responsibility, matching upstream `ChangeLastUndoActionText`).
+- AutoComplete state machine: `SCI_AUTOCSHOW` / `AUTOCCANCEL` / `AUTOCACTIVE`
+  / `AUTOCPOSSTART` / `AUTOCCOMPLETE` / `AUTOCSTOPS` / `AUTOCSETGETSEPARATOR`
+  / `AUTOCSELECT` / `AUTOCSETGETCANCELATSTART` / `AUTOCSETFILLUPS` /
+  `AUTOCSETGETCHOOSESINGLE` / `AUTOCSETGETIGNORECASE` / `SCI_USERLISTSHOW` /
+  `AUTOCSETGETAUTOHIDE` / `AUTOCGETCURRENT` (2445) / `AUTOCGETCURRENTTEXT` /
+  `AUTOCSETGETORDER`. `SCI_AUTOCCOMPLETE` replaces the typed prefix with the
+  selected item in one undo step and queues `SCN_AUTOCSELECTION` and
+  `SCN_AUTOCCOMPLETED`; cancelling queues `SCN_AUTOCCANCELLED`; a user list
+  queues `SCN_USERLISTSELECTION`. Hosts drain them via
+  `Editor::take_autoc_notifications()` (the engine has no UI; the list and
+  selection are the state a host renders).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,

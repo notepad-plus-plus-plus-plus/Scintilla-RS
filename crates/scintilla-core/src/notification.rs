@@ -31,6 +31,30 @@ pub mod modification_flags {
     pub const EVENT_MASK_ALL: u32 = 0x7FFFFF;
 }
 
+/// `SCNotification` type codes for the AutoComplete family
+/// (upstream `Notification` values in `ScintillaTypes.h`).
+pub mod autoc_codes {
+    pub const USERLISTSELECTION: i32 = 2014;
+    pub const AUTOCSELECTION: i32 = 2022;
+    pub const AUTOCCANCELLED: i32 = 2025;
+    pub const AUTOCCOMPLETED: i32 = 2030;
+    pub const AUTOCSELECTIONCHANGE: i32 = 2032;
+}
+
+/// An AutoComplete-family notification (upstream the `SCN_AUTOC*` and
+/// `SCN_USERLISTSELECTION` variants of `SCNotification`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoCNotification {
+    /// `Notification` code (`autoc_codes`).
+    pub code: i32,
+    /// The selected or completed item's text.
+    pub text: String,
+    /// The position the completion applies to.
+    pub position: usize,
+    /// The list type passed to `SCI_USERLISTSHOW`.
+    pub list_type: i32,
+}
+
 /// One recorded document change (upstream `DocModification`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Modification {
