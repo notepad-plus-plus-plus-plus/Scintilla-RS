@@ -181,6 +181,15 @@ bundled with Notepad++):
   queues `SCN_USERLISTSELECTION`. Hosts drain them via
   `Editor::take_autoc_notifications()` (the engine has no UI; the list and
   selection are the state a host renders).
+- Virtual space: `SCI_SETVIRTUALSPACEOPTIONS` / `SCI_GETVIRTUALSPACEOPTIONS`
+  with the `SCVS_RECTANGULARSELECTION` behaviour — with it on, a rectangle's
+  right edge extends past line ends and the materialized ranges carry
+  virtual-space columns (`SCI_GETSELECTIONNCARETVIRTUALSPACE` and friends
+  report them). Typing at a virtual caret realizes the columns as spaces
+  (upstream `RealizeVirtualSpace` minus its line-indentation special case,
+  which this engine does not model). The rectangle corner VS accessors and
+  the target-range VS accessors (`SCI_SET/GETTARGET*VIRTUALSPACE`) store and
+  report offsets.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -204,11 +213,10 @@ bundled with Notepad++):
   verified.
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
-virtual space, indicator hover styles and stroke widths, annotation
-rendering (storage is engine-side), Unicode case conversion beyond ASCII
-(non-ASCII bytes are left unchanged),
-display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
-to Lexilla-RS), DBCS encodings, and
+indicator hover styles and stroke widths, annotation rendering (storage is
+engine-side), Unicode case conversion beyond ASCII (non-ASCII bytes are left
+unchanged), display / scroll / zoom concerns, clipboard commands, lexer
+interface (belongs to Lexilla-RS), DBCS encodings, and
 the majority of the ~800 upstream messages.
 
 ## Design

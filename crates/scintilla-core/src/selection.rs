@@ -12,11 +12,31 @@
 pub struct SelectionRange {
     pub anchor: usize,
     pub caret: usize,
+    /// Virtual-space columns past the line end for the anchor and caret
+    /// (upstream `SelectionPosition::VirtualSpace`); zero unless virtual
+    /// space is enabled.
+    pub vs_anchor: usize,
+    pub vs_caret: usize,
 }
 
 impl SelectionRange {
     pub fn new(anchor: usize, caret: usize) -> Self {
-        Self { anchor, caret }
+        Self {
+            anchor,
+            caret,
+            vs_anchor: 0,
+            vs_caret: 0,
+        }
+    }
+
+    /// A range carrying virtual-space offsets.
+    pub fn with_vs(anchor: usize, caret: usize, vs_anchor: usize, vs_caret: usize) -> Self {
+        Self {
+            anchor,
+            caret,
+            vs_anchor,
+            vs_caret,
+        }
     }
 
     /// The lower of anchor and caret.
@@ -42,13 +62,28 @@ impl SelectionRange {
     /// point, the end side does not; a position inside a deletion clamps to
     /// the deletion start.
     pub fn move_for_insert_delete(&mut self, insertion: bool, start_change: usize, length: usize) {
-        let (start_side, end_side) = if self.caret < self.anchor {
-            (&mut self.caret, &mut self.anchor)
+        let (start_side, end_side, vs_start_side, vs_end_side) = if self.caret < self.anchor {
+            (
+                &mut self.caret,
+                &mut self.anchor,
+                &mut self.vs_caret,
+                &mut self.vs_anchor,
+            )
         } else {
-            (&mut self.anchor, &mut self.caret)
+            (
+                &mut self.anchor,
+                &mut self.caret,
+                &mut self.vs_anchor,
+                &mut self.vs_caret,
+            )
         };
         move_position(start_side, insertion, start_change, length, true);
         move_position(end_side, insertion, start_change, length, false);
+        // Virtual space rides along with its position; an edit clears it.
+        if insertion {
+            *vs_start_side = 0;
+            *vs_end_side = 0;
+        }
     }
 }
 
@@ -109,6 +144,14 @@ impl Selection {
 
     pub fn count(&self) -> usize {
         self.ranges.len()
+    }
+
+    /// Sets the virtual-space offsets of one stored range (stream mode).
+    pub fn set_range_vs(&mut self, index: usize, vs_anchor: usize, vs_caret: usize) {
+        if let Some(range) = self.ranges.get_mut(index) {
+            range.vs_anchor = vs_anchor;
+            range.vs_caret = vs_caret;
+        }
     }
 
     pub fn main_index(&self) -> usize {
@@ -446,7 +489,9 @@ mod tests {
             sel.range_main(),
             SelectionRange {
                 anchor: 2,
-                caret: 0
+                caret: 0,
+                vs_anchor: 0,
+                vs_caret: 0
             }
         );
     }

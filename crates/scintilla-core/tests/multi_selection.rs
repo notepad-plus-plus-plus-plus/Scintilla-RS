@@ -100,9 +100,8 @@ fn rotate_swap_and_flags() {
     assert_eq!(send(&mut ed, 2597, 0, 0), 2);
     send(&mut ed, 2598, 4, 0); // SetRectangularSelectionModifier
     assert_eq!(send(&mut ed, 2599, 0, 0), 4);
-    // Virtual space positions are always zero.
+    // Virtual space positions round-trip now that the engine tracks them.
     assert_eq!(send(&mut ed, 2581, 0, 0), 0);
-    assert_eq!(send(&mut ed, 2583, 0, 0), 0);
-    send(&mut ed, 2580, 0, 3); // SetSelectionNCaretVirtualSpace ignored
-    assert_eq!(send(&mut ed, 2581, 0, 0), 0);
+    send(&mut ed, 2580, 0, 3); // SetSelectionNCaretVirtualSpace(0, 3)
+    assert_eq!(send(&mut ed, 2581, 0, 0), 3);
 }

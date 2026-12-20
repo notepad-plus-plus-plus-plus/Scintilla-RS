@@ -16,6 +16,10 @@ use crate::search::{
 };
 use crate::selection::{SEL_LINES, SEL_RECTANGLE, Selection, SelectionRange};
 
+/// `SCVS_*` option bit (`ScintillaTypes.h`); the user-accessible bit only
+/// affects host-side caret movement, which this engine does not model.
+const SCVS_RECTANGULARSELECTION: i32 = 1;
+
 /// Upstream code page for UTF-8 documents (`SC_CP_UTF8`).
 pub const CP_UTF8: u32 = 65001;
 
@@ -65,8 +69,7 @@ pub struct Editor {
     additional_selection_typing: bool,
     /// `SCI_SETMULTIPASTE` value (`MultiPaste`).
     multi_paste: i32,
-    /// `SCI_SETVIRTUALSPACEOPTIONS` value (stored; virtual space positions
-    /// are always zero in this engine).
+    /// `SCI_SETVIRTUALSPACEOPTIONS` value (`SCVS_*` bits).
     virtual_space_options: i32,
     /// `SCI_SETRECTANGULARSELECTIONMODIFIER` value.
     rectangular_selection_modifier: i32,
@@ -81,6 +84,9 @@ pub struct Editor {
     event_mask: i32,
     /// The AutoComplete state machine (`SCI_AUTOCSHOW` and friends).
     autoc: AutoComplete,
+    /// Virtual-space offsets for the target range.
+    target_vs_start: usize,
+    target_vs_end: usize,
     /// True when the current dispatch already repositioned the main range
     /// (the tail edit shift then leaves it alone).
     main_repositioned: bool,
@@ -119,6 +125,8 @@ impl Editor {
             selection_hidden: false,
             event_mask: 0,
             autoc: AutoComplete::default(),
+            target_vs_start: 0,
+            target_vs_end: 0,
             main_repositioned: false,
             ranges_final: false,
             notifications: Vec::new(),
@@ -586,14 +594,25 @@ impl Editor {
         let start_line_start = self.doc.line_start(line_a).unwrap_or(0);
         let end_line_start = self.doc.line_start(line_b).unwrap_or(0);
         let col_start = start - start_line_start;
-        let col_end = end - end_line_start;
+        // The caret's virtual space extends the rectangle's right edge
+        // (upstream tracks both corners; the caret side drives it here).
+        let col_end = end - end_line_start + base.vs_caret;
+        let rect_vs = self.virtual_space_options & SCVS_RECTANGULARSELECTION != 0;
         let mut ranges = Vec::new();
         for line in line_a..=line_b {
             let line_start = self.doc.line_start(line).unwrap_or(0);
             let line_end = self.doc.line_end_position(line).unwrap_or(line_start);
             let s = (line_start + col_start).min(line_end);
-            let e = (line_start + col_end).min(line_end);
-            ranges.push(SelectionRange::new(s, e));
+            let target = line_start + col_end;
+            if rect_vs && target > line_end {
+                // The right edge extends past the line end into virtual space.
+                let e = line_end.max(s);
+                let vs = target - line_end;
+                ranges.push(SelectionRange::with_vs(s, e, 0, vs));
+            } else {
+                let e = target.min(line_end);
+                ranges.push(SelectionRange::new(s, e));
+            }
         }
         ranges
     }
@@ -671,7 +690,15 @@ impl Editor {
         let mut placed: Vec<SelectionRange> = Vec::with_capacity(ranges.len());
         for range in ranges.into_iter().rev() {
             let insert_end = if range.is_empty() {
-                let pos = range.start();
+                let mut pos = range.start();
+                let vs = range.vs_caret;
+                if vs > 0 {
+                    // Upstream `RealizeVirtualSpace`: the virtual columns
+                    // become real spaces before the text lands.
+                    let padding = " ".repeat(vs);
+                    self.doc.insert_bytes(pos, padding.as_bytes())?;
+                    pos += vs;
+                }
                 if self.overtype && pos < self.doc.len() {
                     let byte = self.doc.byte_at(pos);
                     let at_line_end = byte == b'\r' || byte == b'\n';
@@ -1166,6 +1193,82 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Virtual space ------------------------------------------
+            // Selection ranges carry virtual-space columns past the line
+            // end; typing realizes them as spaces (upstream
+            // `RealizeVirtualSpace` without the indent adjustment).
+            SetSelectionNCaretVirtualSpace => {
+                let ranges = self.sel_ranges();
+                if wparam < ranges.len() {
+                    let r = ranges[wparam];
+                    self.sel
+                        .set_range_vs(wparam, r.vs_anchor, lparam.max(0) as usize);
+                }
+                0
+            }
+            GetSelectionNCaretVirtualSpace => {
+                self.sel_ranges().get(wparam).map_or(0, |r| r.vs_caret) as isize
+            }
+            SetSelectionNAnchorVirtualSpace => {
+                let ranges = self.sel_ranges();
+                if wparam < ranges.len() {
+                    let r = ranges[wparam];
+                    self.sel
+                        .set_range_vs(wparam, lparam.max(0) as usize, r.vs_caret);
+                }
+                0
+            }
+            GetSelectionNAnchorVirtualSpace => {
+                self.sel_ranges().get(wparam).map_or(0, |r| r.vs_anchor) as isize
+            }
+            GetSelectionNStartVirtualSpace => {
+                self.sel_ranges()
+                    .get(wparam)
+                    .map_or(0, |r| r.vs_anchor.min(r.vs_caret)) as isize
+            }
+            GetSelectionNEndVirtualSpace => {
+                self.sel_ranges()
+                    .get(wparam)
+                    .map_or(0, |r| r.vs_anchor.max(r.vs_caret)) as isize
+            }
+            SetRectangularSelectionCaretVirtualSpace => {
+                let base = self.sel.rect_base();
+                self.sel.set_rect_base(SelectionRange::with_vs(
+                    base.anchor,
+                    base.caret,
+                    base.vs_anchor,
+                    wparam,
+                ));
+                0
+            }
+            GetRectangularSelectionCaretVirtualSpace => self.sel.rect_base().vs_caret as isize,
+            SetRectangularSelectionAnchorVirtualSpace => {
+                let base = self.sel.rect_base();
+                self.sel.set_rect_base(SelectionRange::with_vs(
+                    base.anchor,
+                    base.caret,
+                    wparam,
+                    base.vs_caret,
+                ));
+                0
+            }
+            GetRectangularSelectionAnchorVirtualSpace => self.sel.rect_base().vs_anchor as isize,
+            SetVirtualSpaceOptions => {
+                self.virtual_space_options = wparam as i32;
+                0
+            }
+            GetVirtualSpaceOptions => self.virtual_space_options as isize,
+            SetTargetStartVirtualSpace => {
+                self.target_vs_start = lparam.max(0) as usize;
+                0
+            }
+            GetTargetStartVirtualSpace => self.target_vs_start as isize,
+            SetTargetEndVirtualSpace => {
+                self.target_vs_end = lparam.max(0) as usize;
+                0
+            }
+            GetTargetEndVirtualSpace => self.target_vs_end as isize,
 
             // ---- AutoComplete -------------------------------------------
             AutoCShow => {
@@ -1934,9 +2037,6 @@ impl Editor {
                 0
             }
             GetSelectionNEnd => self.sel_ranges().get(wparam).map_or(0, |r| r.end()) as isize,
-            // Virtual space is not modelled; positions are always zero.
-            GetSelectionNCaretVirtualSpace | GetSelectionNAnchorVirtualSpace => 0,
-            SetSelectionNCaretVirtualSpace | SetSelectionNAnchorVirtualSpace => 0,
             GetSelectionEmpty => self.sel.is_empty() as isize,
             RotateSelection => {
                 self.sel.rotate_main();
@@ -1961,11 +2061,6 @@ impl Editor {
                 0
             }
             GetMultiPaste => self.multi_paste as isize,
-            SetVirtualSpaceOptions => {
-                self.virtual_space_options = wparam as i32;
-                0
-            }
-            GetVirtualSpaceOptions => self.virtual_space_options as isize,
             SetRectangularSelectionModifier => {
                 self.rectangular_selection_modifier = wparam as i32;
                 0
