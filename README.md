@@ -214,6 +214,14 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Struct-based messages via a little-endian wire format (`structs.rs`,
+  documented as the transcodable upstream C layout): `SCI_GETTEXTRANGE`
+  (2162) / `SCI_GETTEXTRANGEFULL` (2039) copy `[cpMin, cpMax)` text to the
+  output buffer (with the `cpMax == -1` document-end sentinel and
+  out-of-order ranges returning 0), and `SCI_FINDTEXT` (2150) /
+  `SCI_FINDTEXTFULL` (2196) search an explicit range — forward for
+  `cpMin <= cpMax`, backward otherwise, regexes in both directions —
+  writing the match range to output and leaving the target untouched.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,

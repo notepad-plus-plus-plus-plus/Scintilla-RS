@@ -26,6 +26,7 @@ pub mod perline;
 pub mod runstyles;
 pub mod search;
 pub mod selection;
+pub mod structs;
 pub mod undo;
 
 pub use decorations::{Decorations, INDICATOR_IME, INDICATOR_MAX, IndicatorAttributes};

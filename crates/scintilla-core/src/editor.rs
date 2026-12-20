@@ -1127,6 +1127,72 @@ impl Editor {
                 0
             }
             GetTargetEnd => self.target_end as isize,
+            FindText | FindTextFull => {
+                // Upstream `Sci_TextToFind`/`Sci_TextToFindFull`: wParam
+                // carries the flags, the input buffer holds the character
+                // range (32-bit for FindText, 64-bit for FindTextFull)
+                // followed by the pattern; the match range goes to output.
+                let full = message == Message::FindTextFull;
+                let range_len = if full {
+                    crate::structs::CHARACTER_RANGE_FULL_SIZE
+                } else {
+                    crate::structs::CHARACTER_RANGE_SIZE
+                };
+                let (start, end) = if full {
+                    crate::structs::parse_char_range_full(io.input).unwrap_or((0, 0))
+                } else {
+                    crate::structs::parse_char_range32(io.input).unwrap_or((0, 0))
+                };
+                let pattern = {
+                    let raw = io.input.get(range_len..).unwrap_or(&[]);
+                    match raw.split_last() {
+                        Some((&0, rest)) => rest,
+                        _ => raw,
+                    }
+                };
+                if pattern.is_empty() {
+                    return -1;
+                }
+                let words = self.word_chars();
+                let end = if end < 0 {
+                    self.doc.len()
+                } else {
+                    (end.min(self.doc.len() as isize)) as usize
+                };
+                match find_in_range(&self.doc, &words, wparam as u32, start, end, pattern) {
+                    Some((m_start, m_end)) => {
+                        if full {
+                            crate::structs::write_char_range_full(io.output, m_start, m_end);
+                        } else {
+                            crate::structs::write_char_range32(io.output, m_start, m_end);
+                        }
+                        m_start as isize
+                    }
+                    None => -1,
+                }
+            }
+            GetTextRange | GetTextRangeFull => {
+                // Upstream `Sci_TextRange`/`Sci_TextRangeFull`: the input
+                // buffer holds the character range; the text goes to output.
+                let full = message == Message::GetTextRangeFull;
+                let (start, end) = if full {
+                    crate::structs::parse_char_range_full(io.input).unwrap_or((0, 0))
+                } else {
+                    crate::structs::parse_char_range32(io.input).unwrap_or((0, 0))
+                };
+                let len = self.doc.len();
+                let end = if end < 0 {
+                    len
+                } else {
+                    (end as usize).min(len)
+                };
+                let start = start.min(end);
+                if start >= end {
+                    return 0;
+                }
+                let bytes = self.doc.slice_copy(start..end).unwrap_or_default();
+                io.write_output(&bytes) as isize
+            }
             SearchInTarget => {
                 let pattern = sized_input(io, wparam);
                 let (start, end) = (
@@ -2414,6 +2480,35 @@ fn is_a_space(b: u8) -> bool {
 /// ASCII is exactly `_`.
 fn is_word_part_separator(b: u8) -> bool {
     b == b'_'
+}
+
+/// Upstream `Editor::FindText` search core over an explicit range: a
+/// forward search when `start <= end`, a backward one otherwise. Regexes
+/// work in both directions; the target is not modified.
+fn find_in_range(
+    doc: &Document,
+    word_chars: &[bool; 256],
+    flags: u32,
+    start: usize,
+    end: usize,
+    pattern: &[u8],
+) -> Option<(usize, usize)> {
+    if start > doc.len() || end > doc.len() {
+        return None;
+    }
+    if start <= end {
+        let region = doc.slice_copy(start..end).unwrap_or_default();
+        find_forward(&region, 0, pattern, flags, word_chars)
+            .ok()
+            .flatten()
+            .map(|m| (start + m.start, start + m.end))
+    } else {
+        let region = doc.slice_copy(end..start).unwrap_or_default();
+        find_backward(&region, region.len(), pattern, flags, word_chars)
+            .ok()
+            .flatten()
+            .map(|m| (end + m.start, end + m.end))
+    }
 }
 
 /// Input bytes limited to `wparam` bytes (upstream length parameters).
