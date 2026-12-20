@@ -190,6 +190,24 @@ bundled with Notepad++):
   which this engine does not model). The rectangle corner VS accessors and
   the target-range VS accessors (`SCI_SET/GETTARGET*VIRTUALSPACE`) store and
   report offsets.
+- Folding commands and visibility (issue #1): `SCI_TOGGLEFOLD` (a non-header
+  line folds its nearest parent), `SCI_FOLDLINE` (with
+  `SC_FOLDACTION_CONTRACT`/`EXPAND`/`TOGGLE`), `SCI_FOLDCHILDREN` /
+  `SCI_EXPANDCHILDREN` (upstream `FoldExpand`: the line itself flips and
+  every nested header inside the block is flattened to the same state),
+  `SCI_FOLDALL` (contract / expand / toggle, with the
+  `SC_FOLDACTION_CONTRACT_EVERY_LEVEL` bit contracting nested headers too),
+  `SCI_ENSUREVISIBLE` / `SCI_ENSUREVISIBLEENFORCEPOLICY` (expand every
+  contracted ancestor hiding the line), `SCI_GETALLLINESVISIBLE`,
+  `SCI_CONTRACTEDFOLDNEXT`, `SCI_SETFOLDFLAGS`,
+  `SCI_SET/GETAUTOMATICFOLD` (the `SC_AUTOMATICFOLD_SHOW` bit auto-reveals
+  hidden lines the caret moves into), and the fold display text messages
+  (`SCI_TOGGLEFOLDSHOWTEXT`, `SCI_FOLDDISPLAYTEXTSETSTYLE`/`GETSTYLE`,
+  `SCI_SET/GETDEFAULTFOLDDISPLAYTEXT`). Line visibility derives from the
+  contracted ancestors; inserts into a hidden region inherit the split
+  line's fold level so the inserted lines stay hidden and
+  `SCN_NEEDSHOWN`-shaped touches are queued for the host via
+  `Editor::take_need_shown()`.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,

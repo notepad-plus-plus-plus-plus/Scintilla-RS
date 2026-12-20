@@ -87,6 +87,16 @@ pub struct Editor {
     /// Virtual-space offsets for the target range.
     target_vs_start: usize,
     target_vs_end: usize,
+    /// `SCI_SETAUTOMATICFOLD` value (`SC_AUTOMATICFOLD_*` bits).
+    automatic_fold: i32,
+    /// `SCI_SETFOLDFLAGS` value (view draw flags; stored).
+    fold_flags: i32,
+    /// `SCI_FOLDDISPLAYTEXTSETSTYLE` value.
+    fold_display_text_style: i32,
+    /// `SCI_SETDEFAULTFOLDDISPLAYTEXT` bytes.
+    default_fold_display_text: Vec<u8>,
+    /// Queued `SCN_NEEDSHOWN` events: (first line, line count).
+    need_shown: Vec<(usize, usize)>,
     /// True when the current dispatch already repositioned the main range
     /// (the tail edit shift then leaves it alone).
     main_repositioned: bool,
@@ -127,6 +137,11 @@ impl Editor {
             autoc: AutoComplete::default(),
             target_vs_start: 0,
             target_vs_end: 0,
+            automatic_fold: 0,
+            fold_flags: 0,
+            fold_display_text_style: 0,
+            default_fold_display_text: Vec::new(),
+            need_shown: Vec::new(),
             main_repositioned: false,
             ranges_final: false,
             notifications: Vec::new(),
@@ -139,6 +154,12 @@ impl Editor {
     pub fn take_notifications(&mut self) -> Vec<Modification> {
         std::mem::take(&mut self.notifications)
     }
+    /// Drains queued `SCN_NEEDSHOWN` events: hidden lines that were touched
+    /// by an edit (upstream `NotifyNeedShown`).
+    pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.need_shown)
+    }
+
     /// Drains the AutoComplete-family notifications
     /// (`SCN_AUTOCSELECTION`, `SCN_AUTOCCOMPLETED`, `SCN_AUTOCCANCELLED`,
     /// `SCN_USERLISTSELECTION`).
@@ -668,6 +689,18 @@ impl Editor {
         }
         self.sel.set_ranges(new_ranges);
         self.main_repositioned = true;
+        self.automatic_fold_show();
+    }
+
+    /// `SC_AUTOMATICFOLD_SHOW`: the caret entering a hidden line reveals it
+    /// (upstream auto-show behaviour for caret movement).
+    fn automatic_fold_show(&mut self) {
+        if self.automatic_fold & 1 != 0 {
+            let line = self.doc.line_from_position(self.sel.caret());
+            if !self.doc.line_visible(line) {
+                self.doc.ensure_visible(line);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -807,6 +840,8 @@ impl Editor {
             self.sel.remove_duplicates();
         }
         self.notifications.extend(events);
+        // Surface hidden-line touches queued by the document (`SCN_NEEDSHOWN`).
+        self.need_shown.extend(self.doc.take_need_shown());
         result
     }
 
@@ -1192,6 +1227,80 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Folding -------------------------------------------------
+            ToggleFold => {
+                self.doc
+                    .fold_line(wparam, crate::document::Document::FOLD_ACTION_TOGGLE);
+                0
+            }
+            FoldLine => {
+                self.doc.fold_line(wparam, lparam);
+                0
+            }
+            FoldChildren => {
+                self.doc.fold_expand_children(wparam, lparam, None);
+                0
+            }
+            ExpandChildren => {
+                let level = if lparam < 0 {
+                    None
+                } else {
+                    Some(lparam as i32)
+                };
+                self.doc.fold_expand_children(
+                    wparam,
+                    crate::document::Document::FOLD_ACTION_EXPAND,
+                    level,
+                );
+                0
+            }
+            FoldAll => {
+                self.doc.fold_all(wparam as isize);
+                0
+            }
+            EnsureVisible | EnsureVisibleEnforcePolicy => {
+                // Upstream `EnsureLineVisible`: expand the folds hiding the
+                // line (view policies do not exist in this engine).
+                self.doc.ensure_visible(wparam);
+                0
+            }
+            GetAllLinesVisible => self.doc.all_lines_visible() as isize,
+            ContractedFoldNext => self
+                .doc
+                .contracted_fold_next(wparam)
+                .map_or(-1, |line| line as isize),
+            SetFoldFlags => {
+                self.fold_flags = wparam as i32;
+                0
+            }
+            SetAutomaticFold => {
+                self.automatic_fold = wparam as i32;
+                0
+            }
+            GetAutomaticFold => self.automatic_fold as isize,
+            ToggleFoldShowText => {
+                // A fold display text toggle; the display text is view-side.
+                self.doc
+                    .fold_line(wparam, crate::document::Document::FOLD_ACTION_TOGGLE);
+                0
+            }
+            FoldDisplayTextSetStyle => {
+                self.fold_display_text_style = wparam as i32;
+                0
+            }
+            FoldDisplayTextGetStyle => self.fold_display_text_style as isize,
+            SetDefaultFoldDisplayText => {
+                self.default_fold_display_text = sized_input(io, wparam).to_vec();
+                0
+            }
+            GetDefaultFoldDisplayText => {
+                // Upstream `StringResult`: the length, or the bytes.
+                if wparam == 0 {
+                    return self.default_fold_display_text.len() as isize;
+                }
+                io.write_output(&self.default_fold_display_text) as isize
             }
 
             // ---- Virtual space ------------------------------------------

@@ -11,8 +11,8 @@ use crate::gapvec::GapVec;
 use crate::notification::{Modification, modification_flags};
 use crate::perline::Annotations;
 use crate::perline::{
-    FoldExpanded, FoldLevels, LineMarkers, LineStates, is_subordinate, level_is_header,
-    level_is_whitespace, level_number,
+    FOLD_LEVEL_BASE, FoldExpanded, FoldLevels, LineMarkers, LineStates, is_subordinate,
+    level_is_header, level_is_whitespace, level_number,
 };
 use crate::runstyles::FillResult;
 use crate::undo::{RecordOutcome, Step, UndoStack};
@@ -144,6 +144,8 @@ pub struct Document {
     annotations: Annotations,
     /// Annotation display policy (upstream `AnnotationVisible`).
     annotation_visible: i32,
+    /// Hidden-line touch events queued for the host (`SCN_NEEDSHOWN`).
+    pending_need_shown: Vec<(usize, usize)>,
     /// Per-line metadata: markers, fold levels, line states, expansion.
     markers: LineMarkers,
     fold_levels: FoldLevels,
@@ -181,6 +183,7 @@ impl Document {
             fold_levels: FoldLevels::new(),
             line_states: LineStates::new(),
             fold_expanded: FoldExpanded::new(),
+            pending_need_shown: Vec::new(),
             eol_mode: EolMode::default(),
             change_history: ChangeHistory::default(),
             read_only: false,
@@ -554,6 +557,17 @@ impl Document {
             lines_added,
             bytes,
         ));
+        // Upstream `NotifyNeedShown`: an edit touching hidden lines asks the
+        // container to reveal them.
+        let end = pos + bytes.len();
+        let first_line = self.line_from_position(pos);
+        let last_line = self.line_from_position(end.min(self.len()));
+        let hidden: Vec<usize> = (first_line..=last_line)
+            .filter(|line| !self.line_visible(*line))
+            .collect();
+        if let Some(first) = hidden.first() {
+            self.pending_need_shown.push((*first, hidden.len()));
+        }
     }
 
     pub fn apply_delete_raw(&mut self, start: usize, end: usize) {
@@ -1114,6 +1128,11 @@ impl Document {
     // Folding and line state
     // ------------------------------------------------------------------
 
+    /// Drains queued `SCN_NEEDSHOWN` touches.
+    pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.pending_need_shown)
+    }
+
     /// Sets the fold level of `line`, returning the previous value
     /// (`SCI_SETFOLDLEVEL`).
     pub fn set_fold_level(&mut self, line: usize, level: i32) -> i32 {
@@ -1191,6 +1210,130 @@ impl Document {
     /// (`SCI_GETFOLDEXPANDED`). Untracked lines are expanded.
     pub fn fold_expanded(&self, line: usize) -> bool {
         self.fold_expanded.is_expanded(line)
+    }
+
+    /// `SC_FOLDACTION_*` values (`ScintillaTypes.h`).
+    pub const FOLD_ACTION_CONTRACT: isize = 0;
+    pub const FOLD_ACTION_EXPAND: isize = 1;
+    pub const FOLD_ACTION_TOGGLE: isize = 2;
+    pub const FOLD_ACTION_CONTRACT_EVERY_LEVEL: isize = 4;
+
+    /// Upstream `Editor::FoldLine`: toggles or sets the contraction of the
+    /// fold containing `line`. A non-header line folds its nearest parent.
+    pub fn fold_line(&mut self, line: usize, action: isize) {
+        let mut line = line;
+        let mut action = action;
+        if action == Self::FOLD_ACTION_TOGGLE {
+            if !level_is_header(self.get_fold_level(line)) {
+                match self.fold_parent(line) {
+                    Some(parent) => line = parent,
+                    None => return,
+                }
+            }
+            action = if self.fold_expanded(line) {
+                Self::FOLD_ACTION_CONTRACT
+            } else {
+                Self::FOLD_ACTION_EXPAND
+            };
+        }
+        if action == Self::FOLD_ACTION_CONTRACT {
+            let line_max = self.last_child(line, None, None);
+            if line_max > line as isize {
+                self.set_fold_expanded(line, false);
+            }
+        } else if action == Self::FOLD_ACTION_EXPAND {
+            self.set_fold_expanded(line, true);
+        }
+    }
+
+    /// Upstream `Editor::FoldExpand` behind `SCI_FOLDCHILDREN` (the action
+    /// and level come from the fold at `line`) and `SCI_EXPANDCHILDREN`
+    /// (explicit expand with `level` from the message): applies the action
+    /// to every header inside `line`'s block.
+    pub fn fold_expand_children(&mut self, line: usize, action: isize, level: Option<i32>) {
+        let mut expanding = action == Self::FOLD_ACTION_EXPAND;
+        if action == Self::FOLD_ACTION_TOGGLE {
+            expanding = !self.fold_expanded(line);
+        }
+        let level_number =
+            level.map_or_else(|| level_number(self.get_fold_level(line)), level_number);
+        let line_max = self.last_child(line, Some(level_number), None);
+        self.set_fold_expanded(line, expanding);
+        for child in line + 1..=line_max.max(line as isize) as usize {
+            if level_is_header(self.get_fold_level(child)) {
+                self.set_fold_expanded(child, expanding);
+            }
+        }
+    }
+
+    /// Upstream `Editor::FoldAll`: expands everything, contracts top-level
+    /// folds, or toggles based on the first header's state. The
+    /// `CONTRACT_EVERY_LEVEL` bit also contracts nested headers.
+    pub fn fold_all(&mut self, action: isize) {
+        let contract_all = action & Self::FOLD_ACTION_CONTRACT_EVERY_LEVEL != 0;
+        let action = action & !Self::FOLD_ACTION_CONTRACT_EVERY_LEVEL;
+        let mut expanding = action == Self::FOLD_ACTION_EXPAND;
+        if action == Self::FOLD_ACTION_TOGGLE {
+            for line in 0..self.line_count() {
+                if level_is_header(self.get_fold_level(line)) {
+                    expanding = !self.fold_expanded(line);
+                    break;
+                }
+            }
+        }
+        if expanding {
+            for line in 0..self.line_count() {
+                if level_is_header(self.get_fold_level(line)) {
+                    self.set_fold_expanded(line, true);
+                }
+            }
+            return;
+        }
+        let mut line = 0usize;
+        while line < self.line_count() {
+            let level = self.get_fold_level(line);
+            if level_is_header(level) && level_number(level) == FOLD_LEVEL_BASE {
+                self.set_fold_expanded(line, false);
+                let line_max = self.last_child(line, None, None);
+                if line_max > line as isize && !contract_all {
+                    line = line_max as usize;
+                }
+            } else if contract_all && level_is_header(level) {
+                self.set_fold_expanded(line, false);
+            }
+            line += 1;
+        }
+    }
+
+    /// Upstream `EnsureLineVisible` without view policies: expands every
+    /// contracted ancestor hiding `line` and returns how many were opened.
+    pub fn ensure_visible(&mut self, line: usize) -> usize {
+        let mut opened = 0;
+        let mut current = line;
+        loop {
+            match self.fold_parent(current) {
+                Some(parent) => {
+                    if !self.fold_expanded(parent) {
+                        self.set_fold_expanded(parent, true);
+                        opened += 1;
+                    }
+                    current = parent;
+                }
+                None => return opened,
+            }
+        }
+    }
+
+    /// Upstream `ContractedFoldNext`: the next line >= `start` that is a
+    /// contracted header, or `None`.
+    pub fn contracted_fold_next(&self, start: usize) -> Option<usize> {
+        (start..self.line_count())
+            .find(|line| !self.fold_expanded(*line) && level_is_header(self.get_fold_level(*line)))
+    }
+
+    /// `SCI_GETALLLINESVISIBLE`: 1 when every line is visible.
+    pub fn all_lines_visible(&self) -> bool {
+        (0..self.line_count()).all(|line| self.line_visible(line))
     }
 
     /// Whether `line` is visible given the expansion of its ancestor fold
