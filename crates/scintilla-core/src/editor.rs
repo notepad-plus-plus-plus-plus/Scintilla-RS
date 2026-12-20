@@ -898,6 +898,101 @@ impl Editor {
             SetLineState => self.doc.set_line_state(wparam, lparam as i32) as isize,
             GetLineState => self.doc.get_line_state(wparam) as isize,
             GetMaxLineState => self.doc.max_line_state() as isize,
+
+            // ---- Indicators -------------------------------------------
+            SetIndicatorCurrent => {
+                self.doc.set_indicator_current(wparam);
+                0
+            }
+            GetIndicatorCurrent => self.doc.indicator_current() as isize,
+            SetIndicatorValue => {
+                self.doc.set_indicator_value(lparam as i32);
+                0
+            }
+            GetIndicatorValue => self.doc.indicator_value() as isize,
+            IndicatorFillRange => {
+                self.doc.decoration_fill_range(
+                    wparam,
+                    self.doc.indicator_value(),
+                    lparam.max(0) as usize,
+                );
+                0
+            }
+            IndicatorClearRange => {
+                self.doc
+                    .decoration_fill_range(wparam, 0, lparam.max(0) as usize);
+                0
+            }
+            IndicatorAllOnFor => self.doc.indicator_all_on_for(wparam) as isize,
+            IndicatorValueAt => {
+                self.doc.indicator_value_at(wparam, lparam.max(0) as usize) as isize
+            }
+            IndicatorStart => self.doc.indicator_start(wparam, lparam.max(0) as usize) as isize,
+            IndicatorEnd => self.doc.indicator_end(wparam, lparam.max(0) as usize) as isize,
+            IndicSetStyle => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.style = lparam as i32);
+                0
+            }
+            IndicGetStyle => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(-1, |a| a.style as isize),
+            IndicSetFore => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.fore = lparam as u32);
+                0
+            }
+            IndicGetFore => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(-1, |a| a.fore as isize),
+            IndicSetUnder => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.under = lparam != 0);
+                0
+            }
+            IndicGetUnder => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(-1, |a| a.under as isize),
+
+            // ---- Target and positions ---------------------------------
+            TargetFromSelection => {
+                let (start, end) = if self.anchor <= self.caret {
+                    (self.anchor, self.caret)
+                } else {
+                    (self.caret, self.anchor)
+                };
+                self.target_start = start;
+                self.target_end = end;
+                0
+            }
+            GetTag => {
+                // Upstream writes capture `wparam` into the buffer at lParam;
+                // here the MessageIO output buffer plays that role.
+                let Some(captures) = &self.last_captures else {
+                    return -1;
+                };
+                let index = wparam.min(captures.len().saturating_sub(1));
+                let Some(capture) = &captures[index] else {
+                    return -1;
+                };
+                io.write_output(capture) as isize
+            }
+            PositionRelative => {
+                let mut pos = wparam.min(self.doc.len());
+                let mut delta = lparam;
+                while delta < 0 && pos > 0 {
+                    pos = self.doc.position_before(pos);
+                    delta += 1;
+                }
+                while delta > 0 && pos < self.doc.len() {
+                    pos = self.doc.position_after(pos);
+                    delta -= 1;
+                }
+                pos as isize
+            }
         }
     }
 }

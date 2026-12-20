@@ -26,6 +26,7 @@ pub mod modification_flags {
     pub const BEFORE_DELETE: u32 = 0x800;
     pub const MULTILINE_UNDO_REDO: u32 = 0x1000;
     pub const START_ACTION: u32 = 0x2000;
+    pub const CHANGE_INDICATOR: u32 = 0x4000;
     pub const CHANGE_LINE_STATE: u32 = 0x8000;
     pub const EVENT_MASK_ALL: u32 = 0x7FFFFF;
 }
@@ -111,6 +112,7 @@ mod tests {
         assert_eq!(modification_flags::BEFORE_DELETE, 0x800);
         assert_eq!(modification_flags::MULTILINE_UNDO_REDO, 0x1000);
         assert_eq!(modification_flags::START_ACTION, 0x2000);
+        assert_eq!(modification_flags::CHANGE_INDICATOR, 0x4000);
         assert_eq!(modification_flags::CHANGE_LINE_STATE, 0x8000);
     }
 

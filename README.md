@@ -64,6 +64,16 @@ bundled with Notepad++):
   `SCI_REPLACETARGETRE`, `SCI_SEARCHNEXT` / `SCI_SEARCHPREV`,
   `SCI_TARGETWHOLEDOCUMENT`, custom word characters.
 - Document state: read-only, EOL mode, UTF-8 code page, tab width.
+- Indicators: run-based decorations per indicator id (upstream
+  `Decoration` / `RunStyles` semantics — trimmed `FillRange` results,
+  insertions inheriting the value before the point, deletions resuming the
+  value from the run at the deleted span's end), `SCI_INDIC*` attribute
+  storage, `SCI_INDICATORFILLRANGE` / `CLEARRANGE` / `ALLONFOR` (IME range
+  excluded) / `VALUEAT` / `START` / `END`, `SCI_SETINDICATORCURRENT` /
+  `VALUE` (value resets to 1 on indicator change), decoration shifts on
+  every edit, and `ChangeIndicator` notification events. Also
+  `SCI_TARGETFROMSELECTION`, `SCI_GETTAG` (regex capture groups), and
+  `SCI_POSITIONRELATIVE`.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -87,7 +97,8 @@ bundled with Notepad++):
   verified.
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
-multiple selections and carets, rectangular selection, indicators, annotations,
+multiple selections and carets, rectangular selection, indicator hover
+styles and stroke widths, annotations,
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
 to Lexilla-RS), change history, overtype, virtual space, DBCS encodings, and
 the majority of the ~800 upstream messages.

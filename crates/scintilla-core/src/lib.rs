@@ -14,15 +14,18 @@
 //! - [`editor`] — caret, selection, target range, and message dispatch.
 //! - [`gapvec`] — the gap buffer primitive used for text and style storage.
 
+pub mod decorations;
 pub mod document;
 pub mod editor;
 pub mod gapvec;
 pub mod messages;
 pub mod notification;
 pub mod perline;
+pub mod runstyles;
 pub mod search;
 pub mod undo;
 
+pub use decorations::{Decorations, INDICATOR_IME, INDICATOR_MAX, IndicatorAttributes};
 pub use document::{Document, EolMode, Error};
 pub use editor::{CP_UTF8, Editor, MessageIO};
 pub use messages::Message;
@@ -31,5 +34,6 @@ pub use perline::{
     FOLD_LEVEL_BASE, FOLD_LEVEL_HEADER_FLAG, FOLD_LEVEL_NUMBER_MASK, FOLD_LEVEL_WHITE_FLAG,
     FoldExpanded, FoldLevels, LineMarkers, LineStates, MARKER_MAX,
 };
+pub use runstyles::{FillResult, RunStyles};
 pub use search::find_option;
 pub use undo::{Step, UndoStack};

@@ -5,12 +5,14 @@
 //! offsets; positions may only start or end edits on UTF-8 character
 //! boundaries.
 
+use crate::decorations::Decorations;
 use crate::gapvec::GapVec;
 use crate::notification::{Modification, modification_flags};
 use crate::perline::{
     FoldExpanded, FoldLevels, LineMarkers, LineStates, is_subordinate, level_is_header,
     level_is_whitespace, level_number,
 };
+use crate::runstyles::FillResult;
 use crate::undo::{RecordOutcome, Step, UndoStack};
 use thiserror::Error;
 
@@ -134,6 +136,8 @@ pub struct Document {
     line_starts: Vec<usize>,
     /// Not-yet-drained modification notifications.
     pending: Vec<Modification>,
+    /// Indicator decorations (upstream `decorationList`).
+    decorations: Decorations,
     /// Per-line metadata: markers, fold levels, line states, expansion.
     markers: LineMarkers,
     fold_levels: FoldLevels,
@@ -161,6 +165,7 @@ impl Document {
             styles: GapVec::new(),
             line_starts: vec![0],
             pending: Vec::new(),
+            decorations: Decorations::new(),
             markers: LineMarkers::new(),
             fold_levels: FoldLevels::new(),
             line_states: LineStates::new(),
@@ -470,6 +475,7 @@ impl Document {
             None => vec![0u8; bytes.len()],
         };
         self.styles.insert(pos, &style_fill);
+        self.decorations.insert_space(pos, bytes.len());
         self.update_line_starts_insert(pos, bytes);
         self.adjust_styling_after_insert(pos, bytes.len());
     }
@@ -522,6 +528,7 @@ impl Document {
         };
         self.text.remove(start..end);
         self.styles.remove(start..end);
+        self.decorations.delete_range(start, end - start);
         self.update_line_starts_delete(start, end, removal);
         self.adjust_styling_after_delete(start, end);
     }
@@ -562,6 +569,7 @@ impl Document {
         let prev_lines = self.line_count() as isize;
         self.text.remove(start..end);
         self.styles.remove(start..end);
+        self.decorations.delete_range(start, end - start);
         self.update_line_starts_delete(start, end, removal);
         self.adjust_styling_after_delete(start, end);
         let mut flags = modification_flags::DELETE_TEXT | modification_flags::USER;
@@ -1110,6 +1118,77 @@ impl Document {
     /// Number of tracked line states (`SCI_GETMAXLINESTATE`).
     pub fn max_line_state(&self) -> usize {
         self.line_states.max_line_state()
+    }
+
+    // ------------------------------------------------------------------
+    // Indicators (decorations)
+    // ------------------------------------------------------------------
+
+    pub fn set_indicator_current(&mut self, indicator: usize) {
+        self.decorations.set_current_indicator(indicator);
+    }
+
+    pub fn indicator_current(&self) -> usize {
+        self.decorations.current_indicator()
+    }
+
+    pub fn set_indicator_value(&mut self, value: i32) {
+        self.decorations.set_current_value(value);
+    }
+
+    pub fn indicator_value(&self) -> i32 {
+        self.decorations.current_value()
+    }
+
+    /// Fills the current indicator over a range, emitting
+    /// `ChangeIndicator | User` with the trimmed range when it changed
+    /// (upstream `DecorationFillRange`).
+    pub fn decoration_fill_range(
+        &mut self,
+        position: usize,
+        value: i32,
+        fill_length: usize,
+    ) -> FillResult {
+        let result = self.decorations.fill_range(position, value, fill_length);
+        if result.changed {
+            let mut event =
+                Modification::new(modification_flags::CHANGE_INDICATOR | modification_flags::USER);
+            event.position = result.position;
+            event.length = result.fill_length;
+            self.pending.push(event);
+        }
+        result
+    }
+
+    pub fn indicator_all_on_for(&self, position: usize) -> i32 {
+        self.decorations.all_on_for(position)
+    }
+
+    pub fn indicator_value_at(&self, indicator: usize, position: usize) -> i32 {
+        self.decorations.value_at(indicator, position)
+    }
+
+    pub fn indicator_start(&self, indicator: usize, position: usize) -> usize {
+        self.decorations.start(indicator, position)
+    }
+
+    pub fn indicator_end(&self, indicator: usize, position: usize) -> usize {
+        self.decorations.end(indicator, position)
+    }
+
+    pub fn set_indicator_attribute(
+        &mut self,
+        indicator: usize,
+        apply: impl FnOnce(&mut crate::decorations::IndicatorAttributes),
+    ) {
+        self.decorations.set_attribute(indicator, apply);
+    }
+
+    pub fn indicator_attribute(
+        &self,
+        indicator: usize,
+    ) -> Option<crate::decorations::IndicatorAttributes> {
+        self.decorations.attribute(indicator)
     }
 
     // ------------------------------------------------------------------
