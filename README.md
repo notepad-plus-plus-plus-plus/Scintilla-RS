@@ -146,6 +146,21 @@ bundled with Notepad++):
   dropped first. `SCI_LINEDELETE` deletes every line a range touches.
   `SCI_SETTEXT` now leaves one empty selection at position 0 like upstream
   `SetText` (previously a stale anchor survived).
+- Rectangular selections: `SCI_SETSELECTIONMODE` / `SCI_GETSELECTIONMODE`
+  (`SC_SEL_STREAM`/`SC_SEL_RECTANGLE`/`SC_SEL_LINES`; lines mode extends each
+  range to whole lines), the rectangle-extend movement family
+  (`SCI_LINEDOWNRECTEXTEND`, `SCI_LINEUPRECTEXTEND`, `SCI_CHARLEFTRECTEXTEND`,
+  `SCI_CHARRIGHTEXTENDRECT` numbers 2426..2432, `SCI_HOMERECTEXTEND`,
+  `SCI_LINEENDRECTEXTEND`), and the rectangle corner accessors
+  `SCI_SET/GETRECTANGULARSELECTIONCARET` / `SCI_SET/GETRECTANGULARSELECTIONANCHOR`.
+  A rectangle materializes one virtual range per line with each end clamped
+  to that line's content; `SCI_GETSELECTIONS` and the
+  `SCI_GETSELECTIONN*` family report the virtual ranges, `SCI_GETMAINSELECTION`
+  points at the caret-side line, and typing into a rectangle edits every
+  line (converting to multiple stream selections, one undo step). Plain
+  movement converts a rectangle to stream selections; deletion commands
+  materialize the same way. Virtual space (the `SC_SEL_*` variants beyond
+  column 0) is not modelled.
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,
@@ -169,8 +184,7 @@ bundled with Notepad++):
   verified.
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
-rectangular selection geometry, virtual space, indicator
-hover styles and stroke widths, annotation
+virtual space, indicator hover styles and stroke widths, annotation
 rendering (storage is engine-side), Unicode case conversion beyond ASCII
 (non-ASCII bytes are left unchanged),
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs

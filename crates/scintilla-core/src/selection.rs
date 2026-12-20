@@ -73,11 +73,22 @@ fn move_position(
     }
 }
 
+/// Selection types (upstream `Selection::SelTypes` / `SC_SEL_*`).
+pub const SEL_STREAM: i32 = 0;
+pub const SEL_RECTANGLE: i32 = 1;
+pub const SEL_LINES: i32 = 2;
+
 /// All selections with the main one marked (upstream `Selection`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     ranges: Vec<SelectionRange>,
     main: usize,
+    /// `SC_SEL_*` mode; rectangles keep their base range separately and
+    /// materialize one range per line when read (upstream
+    /// `Selection::SelTypes::rectangle`).
+    mode: i32,
+    /// The rectangle's anchor/caret corners while `mode` is rectangle.
+    rect_base: SelectionRange,
 }
 
 impl Default for Selection {
@@ -85,6 +96,8 @@ impl Default for Selection {
         Self {
             ranges: vec![SelectionRange::new(0, 0)],
             main: 0,
+            mode: SEL_STREAM,
+            rect_base: SelectionRange::new(0, 0),
         }
     }
 }
@@ -96,6 +109,32 @@ impl Selection {
 
     pub fn count(&self) -> usize {
         self.ranges.len()
+    }
+
+    pub fn main_index(&self) -> usize {
+        self.main
+    }
+
+    pub fn mode(&self) -> i32 {
+        self.mode
+    }
+
+    /// Sets the selection type. Rectangle mode stores the current main range
+    /// as the rectangle base; other modes keep the ranges as they are.
+    pub fn set_mode(&mut self, mode: i32) {
+        if mode == SEL_RECTANGLE {
+            self.rect_base = self.ranges[self.main];
+        }
+        self.mode = mode;
+    }
+
+    pub fn rect_base(&self) -> SelectionRange {
+        self.rect_base
+    }
+
+    pub fn set_rect_base(&mut self, base: SelectionRange) {
+        self.rect_base = base;
+        self.mode = SEL_RECTANGLE;
     }
 
     pub fn main(&self) -> usize {
@@ -155,11 +194,12 @@ impl Selection {
     }
 
     /// Replaces all ranges, keeping the main index valid (upstream
-    /// `SetRanges`).
+    /// `SetRanges`). Placing ranges ends rectangle mode.
     pub fn set_ranges(&mut self, ranges: Vec<SelectionRange>) {
         if ranges.is_empty() {
             return;
         }
+        self.mode = SEL_STREAM;
         self.ranges = ranges;
         if self.main >= self.ranges.len() {
             self.main = self.ranges.len() - 1;

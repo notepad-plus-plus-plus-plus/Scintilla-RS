@@ -12,7 +12,7 @@ use crate::search::{
     compile_regex, default_word_chars, expand_replacement, find_backward, find_forward,
     find_option, is_word_byte, owned_captures,
 };
-use crate::selection::{Selection, SelectionRange};
+use crate::selection::{SEL_LINES, SEL_RECTANGLE, Selection, SelectionRange};
 
 /// Upstream code page for UTF-8 documents (`SC_CP_UTF8`).
 pub const CP_UTF8: u32 = 65001;
@@ -220,7 +220,7 @@ impl Editor {
     /// target range excluding the selection (after it, then before it), and
     /// each match is added as the new main selection.
     fn multiple_select_add(&mut self, each: bool) {
-        let main = self.sel.range_main();
+        let main = self.sel_main_range();
         if main.is_empty() || !self.multiple_selection {
             let (start, end) = self.word_boundaries_at(main.caret);
             self.set_sel_raw(start, end);
@@ -281,13 +281,12 @@ impl Editor {
             let main = self.sel.range_main();
             self.sel.set_selection(main.anchor, main.caret);
         }
-        let grouped = self.sel.count() > 1 || !leftwards;
+        let materialized = self.sel_ranges();
+        let grouped = materialized.len() > 1 || !leftwards;
         if grouped {
             self.doc.begin_undo_action();
         }
-        let mut ranges: Vec<SelectionRange> = (0..self.sel.count())
-            .map(|r| self.sel.range(r).unwrap())
-            .collect();
+        let mut ranges: Vec<SelectionRange> = materialized;
         for i in 0..ranges.len() {
             let caret = ranges[i].caret;
             let line = self.doc.line_from_position(caret);
@@ -549,13 +548,80 @@ impl Editor {
         (new_start + column).min(new_end)
     }
 
+    /// The materialized selection ranges: for a rectangle, one range per
+    /// line between the base corners with each end clamped to its line's
+    /// content (upstream `RangesForRectangle`); otherwise the stored ranges.
+    fn sel_ranges(&self) -> Vec<SelectionRange> {
+        if self.sel.mode() != SEL_RECTANGLE {
+            return (0..self.sel.count())
+                .map(|r| self.sel.range(r).unwrap())
+                .collect();
+        }
+        let base = self.sel.rect_base();
+        let start = base.start();
+        let end = base.end();
+        let line_a = self.doc.line_from_position(start);
+        let line_b = self.doc.line_from_position(end);
+        let start_line_start = self.doc.line_start(line_a).unwrap_or(0);
+        let end_line_start = self.doc.line_start(line_b).unwrap_or(0);
+        let col_start = start - start_line_start;
+        let col_end = end - end_line_start;
+        let mut ranges = Vec::new();
+        for line in line_a..=line_b {
+            let line_start = self.doc.line_start(line).unwrap_or(0);
+            let line_end = self.doc.line_end_position(line).unwrap_or(line_start);
+            let s = (line_start + col_start).min(line_end);
+            let e = (line_start + col_end).min(line_end);
+            ranges.push(SelectionRange::new(s, e));
+        }
+        ranges
+    }
+
+    /// The main range's index within the materialized ranges: the caret side
+    /// of the rectangle (the last line when dragging down, the first when up).
+    fn sel_ranges_main_index(&self) -> usize {
+        if self.sel.mode() != SEL_RECTANGLE {
+            return self.sel.main_index();
+        }
+        let base = self.sel.rect_base();
+        let caret_line = self.doc.line_from_position(base.caret);
+        let anchor_line = self.doc.line_from_position(base.anchor);
+        if caret_line >= anchor_line {
+            self.sel_ranges().len() - 1
+        } else {
+            0
+        }
+    }
+
+    /// The materialized main range.
+    fn sel_main_range(&self) -> SelectionRange {
+        let ranges = self.sel_ranges();
+        ranges[self.sel_ranges_main_index().min(ranges.len() - 1)]
+    }
+
+    /// A rectangle extend command (upstream `*RECTEXTEND`): the rectangle's
+    /// caret corner moves per the navigation command, the anchor stays, and
+    /// the selection becomes or stays a rectangle.
+    fn rect_extend(&mut self, command: NavCommand) {
+        let base = if self.sel.mode() == SEL_RECTANGLE {
+            self.sel.rect_base()
+        } else {
+            let main = self.sel.range_main();
+            SelectionRange::new(main.anchor, main.caret)
+        };
+        let new_caret = self.navigation_position(command, base.caret);
+        self.sel
+            .set_rect_base(SelectionRange::new(base.anchor, new_caret));
+        self.main_repositioned = true;
+    }
+
     /// Moves every selection for a movement message (upstream `PositionMove`
     /// applies the command to all selections): the caret moves per range and
     /// the anchor follows unless the movement extends the selection.
     fn move_all_carets(&mut self, command: NavCommand, extends: bool) {
-        let mut new_ranges: Vec<SelectionRange> = Vec::with_capacity(self.sel.count());
-        for r in 0..self.sel.count() {
-            let range = self.sel.range(r).unwrap();
+        let materialized = self.sel_ranges();
+        let mut new_ranges: Vec<SelectionRange> = Vec::with_capacity(materialized.len());
+        for range in materialized {
             let new_caret = self.navigation_position(command, range.caret);
             let anchor = if extends { range.anchor } else { new_caret };
             new_ranges.push(SelectionRange::new(anchor, new_caret));
@@ -575,9 +641,7 @@ impl Editor {
     /// selection ends as an empty range at the inserted text's end.
     pub fn replace_selection(&mut self, bytes: &[u8]) -> Result<(), DocError> {
         let text = std::str::from_utf8(bytes).map_err(|_| DocError::InvalidUtf8)?;
-        let mut ranges: Vec<SelectionRange> = (0..self.sel.count())
-            .map(|r| self.sel.range(r).unwrap())
-            .collect();
+        let mut ranges: Vec<SelectionRange> = self.sel_ranges();
         ranges.sort_by_key(|r| r.start());
         let grouped = ranges.len() > 1 || ranges.iter().any(|r| !r.is_empty()) || self.overtype;
         if grouped {
@@ -1082,6 +1146,76 @@ impl Editor {
                 }
             }
 
+            // ---- Selection modes and rectangle extend -------------------
+            SetSelectionMode => {
+                let mode = wparam as i32;
+                self.sel.set_mode(mode);
+                if mode == SEL_LINES {
+                    // Extend every range to cover whole lines.
+                    let ranges: Vec<SelectionRange> = (0..self.sel.count())
+                        .map(|r| {
+                            let range = self.sel.range(r).unwrap();
+                            let start_line = self.doc.line_from_position(range.start());
+                            let mut end_line = self.doc.line_from_position(range.end());
+                            if range.end() > self.doc.line_start(end_line).unwrap_or(0) {
+                                end_line += 1;
+                            }
+                            let start = self.doc.line_start(start_line).unwrap_or(0);
+                            let end = if end_line < self.doc.line_count() {
+                                self.doc.line_start(end_line).unwrap_or(self.doc.len())
+                            } else {
+                                self.doc.len()
+                            };
+                            SelectionRange::new(start, end)
+                        })
+                        .collect();
+                    self.sel.set_ranges(ranges);
+                    // set_ranges ends rectangle mode; restore lines mode.
+                    self.sel.set_mode(SEL_LINES);
+                }
+                0
+            }
+            GetSelectionMode => self.sel.mode() as isize,
+            LineDownRectExtend => {
+                self.rect_extend(NavCommand::LineDown);
+                0
+            }
+            LineUpRectExtend => {
+                self.rect_extend(NavCommand::LineUp);
+                0
+            }
+            CharLeftRectExtend => {
+                self.rect_extend(NavCommand::CharLeft);
+                0
+            }
+            CharRightRectExtend => {
+                self.rect_extend(NavCommand::CharRight);
+                0
+            }
+            HomeRectExtend => {
+                self.rect_extend(NavCommand::Home);
+                0
+            }
+            LineEndRectExtend => {
+                self.rect_extend(NavCommand::LineEnd);
+                0
+            }
+            SetRectangularSelectionCaret => {
+                let pos = self.clamp_pos(wparam as isize);
+                let base = self.sel.rect_base();
+                self.sel
+                    .set_rect_base(SelectionRange::new(base.anchor, pos));
+                0
+            }
+            GetRectangularSelectionCaret => self.sel.rect_base().caret as isize,
+            SetRectangularSelectionAnchor => {
+                let pos = self.clamp_pos(wparam as isize);
+                let base = self.sel.rect_base();
+                self.sel.set_rect_base(SelectionRange::new(pos, base.caret));
+                0
+            }
+            GetRectangularSelectionAnchor => self.sel.rect_base().anchor as isize,
+
             // ---- Caret movement by word and line ----------------------
             CharLeft => {
                 self.move_all_carets(NavCommand::CharLeft, false);
@@ -1553,7 +1687,7 @@ impl Editor {
             AnnotationGetVisible => self.doc.annotation_visible() as isize,
 
             // ---- Multiple selections ----------------------------------
-            GetSelections => self.sel.count() as isize,
+            GetSelections => self.sel_ranges().len() as isize,
             ClearSelections => {
                 self.sel.clear();
                 0
@@ -1569,35 +1703,35 @@ impl Editor {
                 self.sel.set_main(wparam);
                 0
             }
-            GetMainSelection => self.sel.main() as isize,
+            GetMainSelection => self.sel_ranges_main_index() as isize,
             SetSelectionNCaret => {
                 if wparam < self.sel.count() {
                     self.sel.set_range_caret(wparam, self.clamp_pos(lparam));
                 }
                 0
             }
-            GetSelectionNCaret => self.sel.range(wparam).map_or(0, |r| r.caret) as isize,
+            GetSelectionNCaret => self.sel_ranges().get(wparam).map_or(0, |r| r.caret) as isize,
             SetSelectionNAnchor => {
                 if wparam < self.sel.count() {
                     self.sel.set_range_anchor(wparam, self.clamp_pos(lparam));
                 }
                 0
             }
-            GetSelectionNAnchor => self.sel.range(wparam).map_or(0, |r| r.anchor) as isize,
+            GetSelectionNAnchor => self.sel_ranges().get(wparam).map_or(0, |r| r.anchor) as isize,
             SetSelectionNStart => {
                 if wparam < self.sel.count() {
                     self.sel.range_start_set(wparam, self.clamp_pos(lparam));
                 }
                 0
             }
-            GetSelectionNStart => self.sel.range(wparam).map_or(0, |r| r.start()) as isize,
+            GetSelectionNStart => self.sel_ranges().get(wparam).map_or(0, |r| r.start()) as isize,
             SetSelectionNEnd => {
                 if wparam < self.sel.count() {
                     self.sel.range_end_set(wparam, self.clamp_pos(lparam));
                 }
                 0
             }
-            GetSelectionNEnd => self.sel.range(wparam).map_or(0, |r| r.end()) as isize,
+            GetSelectionNEnd => self.sel_ranges().get(wparam).map_or(0, |r| r.end()) as isize,
             // Virtual space is not modelled; positions are always zero.
             GetSelectionNCaretVirtualSpace | GetSelectionNAnchorVirtualSpace => 0,
             SetSelectionNCaretVirtualSpace | SetSelectionNAnchorVirtualSpace => 0,
