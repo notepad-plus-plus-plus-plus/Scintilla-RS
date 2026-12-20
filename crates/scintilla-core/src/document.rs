@@ -253,6 +253,33 @@ impl Document {
     }
 
     /// True when `pos` is 0, the end, or not inside a multi-byte sequence.
+    /// Snaps `pos` down to the nearest character boundary.
+    fn char_floor(&self, pos: usize) -> usize {
+        let mut pos = pos.min(self.len());
+        while pos > 0 && !self.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        pos
+    }
+
+    /// Snaps `pos` up to the nearest character boundary.
+    fn char_ceil(&self, pos: usize) -> usize {
+        let mut pos = pos.min(self.len());
+        while pos < self.len() && !self.is_char_boundary(pos) {
+            pos += 1;
+        }
+        pos
+    }
+
+    /// The byte width of the character at `pos`.
+    fn char_width_at(&self, pos: usize) -> usize {
+        let mut end = pos + 1;
+        while end < self.len() && !self.is_char_boundary(end) {
+            end += 1;
+        }
+        end - pos
+    }
+
     pub fn is_char_boundary(&self, pos: usize) -> bool {
         if pos == 0 || pos >= self.len() {
             return true;
@@ -1247,6 +1274,55 @@ impl Document {
 
     pub fn annotation_visible(&self) -> i32 {
         self.annotation_visible
+    }
+
+    // ------------------------------------------------------------------
+    // UTF-16 code unit counting (upstream `CountUTF16`)
+    // ------------------------------------------------------------------
+
+    /// The number of UTF-16 code units over `[start, end)`: one per character
+    /// plus one extra for each four-byte (non-BMP) character.
+    pub fn count_utf16(&self, start: usize, end: usize) -> usize {
+        let start = self.char_floor(start);
+        let end = self.char_ceil(end.min(self.len()));
+        let mut count = 0usize;
+        let mut i = start;
+        while i < end {
+            let width = self.char_width_at(i);
+            count += if width > 3 { 2 } else { 1 };
+            i += width;
+        }
+        count
+    }
+
+    /// The position `delta` UTF-16 code units away from `pos` (upstream
+    /// `GetRelativePositionUTF16`, DBCS branch used for UTF-8 documents).
+    /// Walks one character at a time, counting two units for four-byte
+    /// characters; a delta that would land inside a character overshoots and
+    /// reaches the document edge, which upstream reports as
+    /// `invalidPosition` (the editor clamps it to 0). `None` is that report.
+    pub fn position_relative_utf16(&self, pos: usize, delta: isize) -> Option<usize> {
+        let increment: isize = if delta > 0 { 1 } else { -1 };
+        let mut pos = self.char_floor(pos.min(self.len()));
+        let mut delta = delta;
+        while delta != 0 {
+            let pos_next = if increment > 0 {
+                self.position_after(pos)
+            } else {
+                self.position_before(pos)
+            };
+            if pos_next == pos {
+                return None; // document edge: upstream invalidPosition
+            }
+            let width = pos_next.abs_diff(pos);
+            if width > 3 {
+                // Four-byte character = 2 UTF-16 units.
+                delta -= increment;
+            }
+            pos = pos_next;
+            delta -= increment;
+        }
+        Some(pos)
     }
 
     // ------------------------------------------------------------------

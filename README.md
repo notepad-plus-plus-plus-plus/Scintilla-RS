@@ -98,6 +98,12 @@ bundled with Notepad++):
   `SCI_UPPERCASE` (ASCII-exact mapping; non-ASCII bytes unchanged), and
   `SCI_SELECTIONDUPLICATE` (copies the selection, or the caret's line when
   the selection is empty — upstream `Duplicate(false)`).
+- UTF-16 counting and conversions: `SCI_COUNTCODEUNITS` (one unit per
+  character, two for non-BMP, ends snapped to character boundaries),
+  `SCI_POSITIONRELATIVECODEUNITS` (upstream `GetRelativePositionUTF16`
+  walk, including its overshoot-to-invalid behaviour which the editor
+  clamps to 0), and `SCI_TARGETASUTF8` / `SCI_ENCODEDFROMUTF8`
+  (byte-identical conversions for UTF-8 documents).
 - Notifications: `SCN_MODIFIED`-shaped events queued for the host —
   before-insert / before-delete notices, insert / delete text with line
   counts and the changed text, `StartAction` on new undo steps,

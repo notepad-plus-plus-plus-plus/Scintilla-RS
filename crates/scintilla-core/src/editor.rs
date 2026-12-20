@@ -1341,6 +1341,28 @@ impl Editor {
                 self.move_selected_lines(1);
                 0
             }
+            // ---- UTF-16 counting and conversions -----------------------
+            CountCodeUnits => self.doc.count_utf16(wparam, lparam.max(0) as usize) as isize,
+            PositionRelativeCodeUnits => self
+                .doc
+                .position_relative_utf16(wparam, lparam)
+                // Upstream clamps invalidPosition to 0.
+                .unwrap_or(0) as isize,
+            // The document encoding is UTF-8, so both conversions are
+            // byte-identical (upstream converts through the document codec).
+            TargetAsUTF8 => {
+                let (start, end) = (
+                    self.target_start.min(self.target_end),
+                    self.target_start.max(self.target_end),
+                );
+                let text = self.doc.slice_copy(start..end).unwrap_or_default();
+                io.write_output(&text) as isize
+            }
+            EncodedFromUTF8 => {
+                let utf8 = sized_input(io, wparam);
+                io.write_output(utf8) as isize
+            }
+
             // Upstream `Duplicate(false)`: an empty selection duplicates the
             // caret's line, a non-empty selection inserts a copy after itself.
             SelectionDuplicate => {

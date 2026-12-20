@@ -198,6 +198,11 @@ pub enum Message {
     SelectionDuplicate = 2469,
     MoveSelectedLinesUp = 2620,
     MoveSelectedLinesDown = 2621,
+    // ---- UTF-16 counting and conversions -------------------------------
+    TargetAsUTF8 = 2447,
+    EncodedFromUTF8 = 2449,
+    CountCodeUnits = 2715,
+    PositionRelativeCodeUnits = 2716,
 }
 
 impl Message {
@@ -377,6 +382,10 @@ impl Message {
         Message::SelectionDuplicate,
         Message::MoveSelectedLinesUp,
         Message::MoveSelectedLinesDown,
+        Message::TargetAsUTF8,
+        Message::EncodedFromUTF8,
+        Message::CountCodeUnits,
+        Message::PositionRelativeCodeUnits,
     ];
 
     /// The upstream message number.
@@ -566,6 +575,10 @@ impl Message {
             Self::SelectionDuplicate => "SCI_SELECTIONDUPLICATE",
             Self::MoveSelectedLinesUp => "SCI_MOVESELECTEDLINESUP",
             Self::MoveSelectedLinesDown => "SCI_MOVESELECTEDLINESDOWN",
+            Self::TargetAsUTF8 => "SCI_TARGETASUTF8",
+            Self::EncodedFromUTF8 => "SCI_ENCODEDFROMUTF8",
+            Self::CountCodeUnits => "SCI_COUNTCODEUNITS",
+            Self::PositionRelativeCodeUnits => "SCI_POSITIONRELATIVECODEUNITS",
         }
     }
 }
