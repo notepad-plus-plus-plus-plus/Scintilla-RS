@@ -139,53 +139,30 @@ Run narrow tests while iterating, then the full relevant workspace checks before
 integration. Report only checks actually executed. Use the statuses Passed,
 Failed, Not run, or Blocked.
 
-## Four-instance development protocol
+## Development workflow
 
-There are four GLM instances: one main coordinator and three workers. Their roles
-are assigned explicitly by the human operator in the first instruction of each
-task. Never infer a role from instance identity, chat history, or which instance
-started first.
+`Continue development` is an instruction to do the next meaningful engineering
+work autonomously: inspect the repository state, read the bundled reference
+sources relevant to the task, choose the next highest-value task, implement it,
+verify it, and continue as far as practical. Do not ask the operator to choose
+tasks or approve ordinary engineering decisions that can be made safely from
+repository evidence.
 
-### Explicit role selection is mandatory
-
-- **Main role:** the operator says, exactly or unambiguously, `You are main,
-  continue development`.
-- **Worker role:** the operator says, exactly or unambiguously, `You are worker,
-  continue development` and supplies the worker task prompt prepared by the main
-  instance.
-
-Read and classify this instruction before doing repository work. Do not silently
-promote yourself to main or demote yourself to worker. If the role instruction is
-missing or contradictory, ask the operator which role to take. Do not create
-prompts, branches, or code changes until the role is clear.
-
-When one instance performs a complete task alone (no other instances are working
-on this repository), it works directly on `develop` or a task branch and follows
-the change standards in this file.
-
-### Main role: coordinator
-
-Only an instance explicitly assigned the **main** role coordinates other
-instances or prepares worker prompts. The main instance owns root files
-(`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`), `.github/workflows/**`,
-`README.md`, `BUILD.md`, and this file, and reviews and integrates worker PRs
-into `develop`.
-
-### Worker role: execute only the assigned task
-
-An instance explicitly assigned the **worker** role must never prepare prompts for
-other instances or assume ownership of the main lane. The worker task prompt
-supplied by the main instance is the assignment and source of scope:
-
-1. Confirm the exact task, permitted paths, and acceptance criteria.
-2. Check open PRs and branches so the task is not already being done; report
-   conflicts instead of competing.
-3. Create a neutral task branch from the latest `develop` head.
-4. Modify only the permitted paths.
-5. Run formatting and relevant tests. Do not claim checks that were not run.
-6. Commit with a short factual subject and open a pull request targeting
-   `develop`.
-7. Report changed files, checks and results, PR link, and unresolved questions.
+1. Read this file; run `git status --short --branch`, `git branch --show-current`,
+   and `git remote -v`; inspect tracked modifications and untracked files.
+2. Work on `develop` or a neutral task branch based on `develop`.
+3. Before porting behaviour, read the relevant upstream Scintilla sources (the
+   Notepad++ project bundles them) and encode the important requirements in
+   tests. Do not rely on memory or filenames.
+4. Prefer a small, correct, verifiable change over a broad rewrite; preserve
+   working behaviour; avoid speculative features and new dependencies without a
+   concrete requirement.
+5. Run the checks (`cargo fmt --all -- --check`, `cargo clippy --workspace
+   --all-targets -- -D warnings`, `cargo test --workspace --all-targets`); report
+   only checks actually run, with Passed / Failed / Not run / Blocked status.
+6. Keep the staged-compatibility inventory in `README.md` honest: implemented
+   and tested, partially implemented, missing, and known differences.
+7. Never stall on pending builds or CI: continue with independent work instead.
 
 ## Git identity, commits, and public content
 

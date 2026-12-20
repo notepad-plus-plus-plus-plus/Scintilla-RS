@@ -26,6 +26,66 @@ frontend yet: Scintilla-RS is currently a library, not a windowed control. Do no
 assume message coverage beyond the messages listed in
 [`crates/scintilla-core/src/messages.rs`](crates/scintilla-core/src/messages.rs).
 
+## Compatibility inventory
+
+Honest status per the staged-compatibility policy. Do not assume coverage
+beyond what is listed here.
+
+**Implemented and tested** (message numbers locked against the upstream header
+bundled with Notepad++):
+
+- Text model: UTF-8 documents, gap-buffer text and style storage, insert /
+  insert-at-caret / append / replace-selection / set-text / clear-all,
+  character-boundary checks, `SCI_GETCHARAT`, `SCI_GETSTYLEAT`.
+- Lines: mixed LF / CRLF / CR endings, line count / length / text /
+  end-position, line starts maintained through edits, `SCI_CONVERTEOLS`.
+- Undo: linear history with typing-run coalescing, `SCI_BEGINUNDOACTION`
+  groups, collection toggle, save points, `SCI_GETMODIFY`, undo/redo through
+  edits of every kind.
+- Styling: `SCI_STARTSTYLING` / `SCI_SETSTYLING` / `SCI_GETENDSTYLED` /
+  `SCI_CLEARDOCUMENTSTYLE`, style bytes maintained across edits.
+- Selection and navigation: caret / anchor / selection API, word movement
+  (`SCI_WORDLEFT` / `SCI_WORDRIGHT` / `*END` / `SCI_WORDPART*`), `SCI_HOME`,
+  `SCI_LINEEND`, `SCI_VCHOME`, `SCI_DOCUMENTSTART` / `SCI_DOCUMENTEND`,
+  `SCI_POSITIONBEFORE` / `SCI_POSITIONAFTER`.
+- Editing commands: `SCI_DELWORDLEFT` / `SCI_DELWORDRIGHT`, `SCI_DELLINELEFT` /
+  `SCI_DELLINERIGHT`, `SCI_LINEDELETE`, `SCI_LINETRANSPOSE`,
+  `SCI_LINEDUPLICATE`, `SCI_LINESJOIN`.
+- Markers: add (sequential handles), delete, delete-all, `SCI_MARKERGET`,
+  inclusive `SCI_MARKERNEXT` / `SCI_MARKERPREVIOUS`, handle queries; markers
+  shift with edits and merge into the surviving line when lines join.
+- Folding metadata: `SCI_SETFOLDLEVEL` / `SCI_GETFOLDLEVEL`,
+  `SCI_GETLASTCHILD`, `SCI_GETFOLDPARENT`, `SCI_SETFOLDEXPANDED` /
+  `SCI_GETFOLDEXPANDED`, `SCI_GETLINEVISIBLE` (document-level approximation).
+- Line state: `SCI_SETLINESTATE` / `SCI_GETLINESTATE` /
+  `SCI_GETMAXLINESTATE`.
+- Search: literal and regex search with upstream `SCFIND_*` flags, whole-word
+  and word-start, target API, `SCI_SEARCHINTARGET`, `SCI_REPLACETARGET`,
+  `SCI_REPLACETARGETRE`, `SCI_SEARCHNEXT` / `SCI_SEARCHPREV`,
+  `SCI_TARGETWHOLEDOCUMENT`, custom word characters.
+- Document state: read-only, EOL mode, UTF-8 code page, tab width.
+
+**Known differences from upstream** (documented choices):
+
+- Byte-level navigation: word movement classifies bytes, not decoded
+  characters; ASCII behaves exactly like upstream, multi-byte sequences move
+  per byte and count as word characters (upstream uses Unicode categories).
+- `SCI_GETLINEVISIBLE` is computed from fold levels and expansion state on the
+  document side; the upstream view adds display options this engine does not
+  have.
+- Regex `SCFIND_POSIX` / `SCFIND_CXX11REGEX` select the same engine
+  (leftmost-first, not POSIX leftmost-longest); case-insensitive literal
+  search folds ASCII only.
+- Deletions that split a CRLF pair across the range boundary follow the
+  upstream rule for the common cases; the full straddle matrix is not yet
+  verified.
+
+**Missing** (not implemented; do not send these messages expecting behaviour):
+multiple selections and carets, rectangular selection, indicators, annotations,
+display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
+to Lexilla-RS), change history, notifications, overtype, virtual space, DBCS
+encodings, and the majority of the ~800 upstream messages.
+
 ## Design
 
 - **Message compatibility.** Message numbers are the upstream Scintilla values
