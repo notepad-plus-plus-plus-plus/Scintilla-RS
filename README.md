@@ -64,6 +64,12 @@ bundled with Notepad++):
   `SCI_REPLACETARGETRE`, `SCI_SEARCHNEXT` / `SCI_SEARCHPREV`,
   `SCI_TARGETWHOLEDOCUMENT`, custom word characters.
 - Document state: read-only, EOL mode, UTF-8 code page, tab width.
+- Notifications: `SCN_MODIFIED`-shaped events queued for the host —
+  before-insert / before-delete notices, insert / delete text with line
+  counts and the changed text, `StartAction` on new undo steps,
+  `Undo` / `Redo` / `MultiStepUndoRedo` / `LastStepInUndoRedo` /
+  `MultilineUndoRedo` during undo and redo, `ChangeMarker`, `ChangeFold`,
+  `ChangeLineState`.
 
 **Known differences from upstream** (documented choices):
 
@@ -83,8 +89,8 @@ bundled with Notepad++):
 **Missing** (not implemented; do not send these messages expecting behaviour):
 multiple selections and carets, rectangular selection, indicators, annotations,
 display / scroll / zoom concerns, clipboard commands, lexer interface (belongs
-to Lexilla-RS), change history, notifications, overtype, virtual space, DBCS
-encodings, and the majority of the ~800 upstream messages.
+to Lexilla-RS), change history, overtype, virtual space, DBCS encodings, and
+the majority of the ~800 upstream messages.
 
 ## Design
 
