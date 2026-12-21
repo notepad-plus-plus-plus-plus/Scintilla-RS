@@ -214,6 +214,13 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Scroll and position state: `SCI_SET/GETFIRSTVISIBLELINE`,
+  `SCI_SET/GETXOFFSET`, `SCI_LINESCROLL` (moves the top line by lParam
+  and the x offset by wParam, returns 1 like upstream),
+  `SCI_LINESCROLLUP/DOWN`, `SCI_SET/GETSCROLLWIDTH` and its tracking
+  flag, `SCI_SET/GETENDATLASTLINE` (default on), `SCI_SCROLLCARET` /
+  `SCI_SCROLLRANGE` (no-ops headless), and `SCI_LINESONSCREEN` (0 — no
+  rendering surface).
 - Word-wrap state and fold-margin colours: the wrap layout family
   (`SCI_SET/GETWRAPMODE`, `WRAPINDENTMODE`, `WRAPSTARTINDENT` (default 4),
   `WRAPVISUALFLAGS`, `WRAPVISUALFLAGSLOCATION`) stored for the future

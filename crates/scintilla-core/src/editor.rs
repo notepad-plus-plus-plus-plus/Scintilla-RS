@@ -199,6 +199,17 @@ pub struct Editor {
     /// `use=0` resets).
     fold_margin_colour: Option<u32>,
     fold_margin_hi_colour: Option<u32>,
+    /// The first visible line (`SCI_SETFIRSTVISIBLELINE`); view state the
+    /// host renderer reads back.
+    top_line: isize,
+    /// Horizontal scroll offset in pixels (`SCI_SETXOFFSET`).
+    x_offset: isize,
+    /// `SCI_SETSCROLLWIDTH` (the widest line the host should allow).
+    scroll_width: isize,
+    /// `SCI_SETSCROLLWIDTHTRACKING` flag.
+    scroll_width_tracking: bool,
+    /// `SCI_SETENDATLASTLINE` flag (default on: no scrolling past the end).
+    end_at_last_line: bool,
     /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
     /// to the OS clipboard if it wants shared state.
     clipboard: Vec<u8>,
@@ -302,6 +313,11 @@ impl Editor {
             wrap_visual_flags_location: 0,
             fold_margin_colour: None,
             fold_margin_hi_colour: None,
+            top_line: 0,
+            x_offset: 0,
+            scroll_width: 0,
+            scroll_width_tracking: false,
+            end_at_last_line: true,
             clipboard: Vec::new(),
             paste_convert_endings: true,
             copy_separator: Vec::new(),
@@ -1645,6 +1661,62 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Scroll and position state ----------------------------------------
+            SetFirstVisibleLine => {
+                self.top_line = wparam as isize;
+                0
+            }
+            GetFirstVisibleLine => self.top_line,
+            SetXOffset => {
+                self.x_offset = wparam as isize;
+                0
+            }
+            GetXOffset => self.x_offset,
+            LinesOnScreen => {
+                // No rendering surface: no lines are on screen.
+                0
+            }
+            SetScrollWidth => {
+                self.scroll_width = wparam as isize;
+                0
+            }
+            GetScrollWidth => self.scroll_width,
+            SetScrollWidthTracking => {
+                self.scroll_width_tracking = wparam != 0;
+                0
+            }
+            GetScrollWidthTracking => self.scroll_width_tracking as isize,
+            SetEndAtLastLine => {
+                self.end_at_last_line = wparam != 0;
+                0
+            }
+            GetEndAtLastLine => self.end_at_last_line as isize,
+            LineScroll => {
+                // Upstream: top line moves by lParam, horizontal by
+                // wParam * spaceWidth. Headless, wParam is the pixel
+                // delta directly. Returns 1 like upstream.
+                self.top_line += lparam;
+                self.x_offset += wparam as isize;
+                1
+            }
+            LineScrollUp => {
+                self.top_line -= 1;
+                0
+            }
+            LineScrollDown => {
+                self.top_line += 1;
+                0
+            }
+            ScrollCaret => {
+                // With no surface, the caret is trivially visible.
+                0
+            }
+            ScrollRange => {
+                // View-only in upstream; the range is accepted and stored
+                // state is unchanged.
+                0
             }
 
             // ---- Wrap state and fold margin colours ------------------------------
