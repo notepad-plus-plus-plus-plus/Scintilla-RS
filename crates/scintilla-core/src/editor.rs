@@ -185,6 +185,20 @@ pub struct Editor {
     font_quality: i32,
     /// Character representations (`SCI_SETREPRESENTATION` family).
     representations: crate::representation::Representations,
+    /// `SCI_SETWRAPMODE` (`Wrap`: none/word/char/whitespace).
+    wrap_mode: i32,
+    /// `SCI_SETWRAPINDENTMODE` (`WrapIndentMode`).
+    wrap_indent_mode: i32,
+    /// `SCI_SETWRAPSTARTINDENT` (visual start indent, default 4).
+    wrap_start_indent: i32,
+    /// `SCI_SETWRAPVISUALFLAGS` (`WrapVisualFlag` bits).
+    wrap_visual_flags: i32,
+    /// `SCI_SETWRAPVISUALFLAGSLOCATION` bits.
+    wrap_visual_flags_location: i32,
+    /// Fold margin colours (upstream `OptionalColour`: `None` until set,
+    /// `use=0` resets).
+    fold_margin_colour: Option<u32>,
+    fold_margin_hi_colour: Option<u32>,
     /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
     /// to the OS clipboard if it wants shared state.
     clipboard: Vec<u8>,
@@ -281,6 +295,13 @@ impl Editor {
             phases_draw: 1,
             font_quality: 0,
             representations: crate::representation::Representations::default(),
+            wrap_mode: 0,
+            wrap_indent_mode: 0,
+            wrap_start_indent: 4,
+            wrap_visual_flags: 0,
+            wrap_visual_flags_location: 0,
+            fold_margin_colour: None,
+            fold_margin_hi_colour: None,
             clipboard: Vec::new(),
             paste_convert_endings: true,
             copy_separator: Vec::new(),
@@ -1624,6 +1645,49 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Wrap state and fold margin colours ------------------------------
+            SetWrapMode => {
+                self.wrap_mode = wparam as i32;
+                0
+            }
+            GetWrapMode => self.wrap_mode as isize,
+            SetWrapIndentMode => {
+                self.wrap_indent_mode = wparam as i32;
+                0
+            }
+            GetWrapIndentMode => self.wrap_indent_mode as isize,
+            SetWrapStartIndent => {
+                self.wrap_start_indent = wparam as i32;
+                0
+            }
+            GetWrapStartIndent => self.wrap_start_indent as isize,
+            SetWrapVisualFlags => {
+                self.wrap_visual_flags = wparam as i32;
+                0
+            }
+            GetWrapVisualFlags => self.wrap_visual_flags as isize,
+            SetWrapVisualFlagsLocation => {
+                self.wrap_visual_flags_location = wparam as i32;
+                0
+            }
+            GetWrapVisualFlagsLocation => self.wrap_visual_flags_location as isize,
+            SetFoldMarginColour => {
+                self.fold_margin_colour = if wparam != 0 {
+                    Some(lparam as u32)
+                } else {
+                    None
+                };
+                0
+            }
+            SetFoldMarginHiColour => {
+                self.fold_margin_hi_colour = if wparam != 0 {
+                    Some(lparam as u32)
+                } else {
+                    None
+                };
+                0
             }
 
             // ---- Styled text retrieval -------------------------------------------

@@ -214,6 +214,11 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Word-wrap state and fold-margin colours: the wrap layout family
+  (`SCI_SET/GETWRAPMODE`, `WRAPINDENTMODE`, `WRAPSTARTINDENT` (default 4),
+  `WRAPVISUALFLAGS`, `WRAPVISUALFLAGSLOCATION`) stored for the future
+  renderer, and `SCI_SETFOLDMARGINCOLOUR`/`SETFOLDMARGINHICOLOUR` with the
+  upstream `OptionalColour` convention (`use=0` resets).
 - Styled text retrieval: `SCI_GETSTYLEDTEXT` (2015) /
   `SCI_GETSTYLEDTEXTFULL` (2778) with the upstream `Sci_TextRange` input
   layout and interleaved byte/style pair output terminated by a doubled
