@@ -214,6 +214,30 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Point↔position mapping with host metrics (upstream
+  `EditView::SPositionFromLocation`/`LocationFromPosition` +
+  `LineLayout::FindPositionFromX`/`PointFromPosition`): the
+  previously-stubbed `SCI_POSITIONFROMPOINT`/`...CLOSE`,
+  `SCI_CHARPOSITIONFROMPOINT`/`...CLOSE`, `SCI_SELECTIONFROMPOINT`,
+  and `SCI_POINTX/YFROMPOSITION` now compute real geometry once the
+  host supplies font metrics — a point's visible row walks the
+  fold-hidden display map with wrap-aware rows (each visible line
+  consumes its wrap-break count), the byte inside the row comes from
+  the upstream midpoint (or cell-edge, for the Char variants)
+  `FindBefore` + forward scan, and results snap off multi-byte
+  characters via `MovePositionOutsideChar`; `SCI_POINTY` reports the
+  display row (fold-adjusted, wrap sub-line) times the line height
+  and `SCI_POINTX` the byte offset in its sub-line plus the wrap
+  indent. The wrap module grew the upstream layout primitives
+  (`wrap_breaks` with the break points themselves, `SubLineRange`,
+  `SubLineFromPosition`, `FindPositionFromX`, `PointFromPosition`'s
+  x) and a line-height metric
+  (`WidthTable::uniform_with_height`). `SCI_TEXTHEIGHT` now reports
+  the metric, and `SCI_LINESSPLIT` is real: it lays each target line
+  out (at the message's pixel width, defaulting to the wrap width)
+  and inserts the document's EOL at every wrap break — target end
+  tracking the insertions, the whole split one undo action — with
+  the no-metrics defaults documented and intact.
 - Undo selection history (upstream `Editor::RestoreSelection` +
   `ModelState::historyForUndo/historyForRedo`): user edits stage the
   selection against the undo action they precede; a user edit that

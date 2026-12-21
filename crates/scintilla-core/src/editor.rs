@@ -667,6 +667,86 @@ impl Editor {
     /// this is called, the width-dependent messages (`SCI_TEXTWIDTH`,
     /// `SCI_TEXTHEIGHT`, `SCI_WRAPCOUNT`, `SCI_LINESSPLIT`) keep their
     /// documented no-metrics defaults — a headless engine has no font.
+    /// Lays one document line out with the host metrics (upstream
+    /// `RetrieveLineLayout` + `LayoutLine`): the wrap break starts and
+    /// the byte x-positions of the line's content (terminator
+    /// excluded). None without host metrics — the no-metrics default.
+    fn line_layout(&self, line: usize) -> Option<(Vec<usize>, Vec<isize>)> {
+        let table = self.width_table.as_ref()?;
+        let mut line_bytes = self.doc.line_bytes(line).ok()?;
+        while matches!(line_bytes.last(), Some(b'\n') | Some(b'\r')) {
+            line_bytes.pop();
+        }
+        let stops = self.tab_stops.stops_for(line);
+        let positions = crate::wrap::byte_positions(&line_bytes, table, self.tab_width, &stops);
+        let params = crate::wrap::WrapParams {
+            wrap_state: self.wrap_mode,
+            wrap_width: self.wrap_width,
+            visual_flags: self.wrap_visual_flags,
+            indent_mode: self.wrap_indent_mode,
+            visual_start_indent: self.wrap_start_indent,
+            indent_size: self.indent,
+            tab_width: self.tab_width,
+            tab_stops: stops,
+            ave_char_width: table.ave_char_width,
+            space_width: table.space_width,
+        };
+        let starts = crate::wrap::wrap_breaks(&line_bytes, &positions, &params);
+        Some((starts, positions))
+    }
+
+    /// The wrap indent of one laid-out line in pixels (upstream
+    /// recomputes it inside `LayoutLine`; the headless layout exposes
+    /// it for the wrapped-line x shift).
+    fn line_wrap_indent(
+        &self,
+        line: usize,
+        starts: &[usize],
+        positions: &[isize],
+    ) -> Option<isize> {
+        let table = self.width_table.as_ref()?;
+        if starts.len() <= 1 {
+            return Some(0);
+        }
+        let mut line_bytes = self.doc.line_bytes(line).ok()?;
+        while matches!(line_bytes.last(), Some(b'\n') | Some(b'\r')) {
+            line_bytes.pop();
+        }
+        let mut wrap_indent: isize = match self.wrap_indent_mode {
+            crate::wrap::WRAP_INDENT_FIXED => {
+                self.wrap_start_indent as isize * table.ave_char_width
+            }
+            crate::wrap::WRAP_INDENT_SAME => 0,
+            crate::wrap::WRAP_INDENT_INDENT => self.indent as isize * table.space_width,
+            crate::wrap::WRAP_INDENT_DEEP_INDENT => self.indent as isize * 2 * table.space_width,
+            _ => 0,
+        };
+        if self.wrap_indent_mode != crate::wrap::WRAP_INDENT_FIXED {
+            for (i, &byte) in line_bytes.iter().enumerate() {
+                if byte != b' ' && byte != b'\t' {
+                    wrap_indent += positions[i];
+                    break;
+                }
+            }
+            let content_width = self.wrap_width.max(20);
+            if wrap_indent > content_width - table.ave_char_width * 15 {
+                wrap_indent = match self.wrap_indent_mode {
+                    crate::wrap::WRAP_INDENT_INDENT => self.indent as isize * table.space_width,
+                    crate::wrap::WRAP_INDENT_DEEP_INDENT => {
+                        self.indent as isize * 2 * table.space_width
+                    }
+                    _ => self.wrap_start_indent as isize * table.ave_char_width,
+                };
+            }
+            if self.wrap_visual_flags & crate::wrap::WRAP_VISUAL_FLAG_START != 0
+                && wrap_indent < table.ave_char_width
+            {
+                wrap_indent = table.ave_char_width;
+            }
+        }
+        Some(wrap_indent)
+    }
+
     pub fn set_char_width_table(&mut self, table: crate::wrap::WidthTable) {
         self.width_table = Some(table);
     }
@@ -2278,22 +2358,136 @@ impl Editor {
             | CharPositionFromPoint
             | CharPositionFromPointClose
             | SelectionFromPoint => {
-                // Point-to-position mapping needs the layout layer;
-                // upstream returns the closest position, headless there
-                // is no window and the documented failure is 0 / -1
-                // (Close variants return -1 when the point is outside).
-                if matches!(
+                // Upstream `SPositionFromLocation`: the point maps to
+                // a visible line through the display-line map, then
+                // to a byte inside that line's laid-out sub-line.
+                // Without host metrics there is no layout: the
+                // documented failure is 0 / -1 (the Close variants
+                // report -1 when the point is outside).
+                let Some(table) = &self.width_table else {
+                    return if matches!(
+                        message,
+                        Message::PositionFromPointClose | Message::CharPositionFromPointClose
+                    ) {
+                        -1
+                    } else {
+                        0
+                    };
+                };
+                let close = matches!(
                     message,
                     Message::PositionFromPointClose | Message::CharPositionFromPointClose
-                ) {
-                    -1
-                } else {
-                    0
+                );
+                let char_position = matches!(
+                    message,
+                    Message::CharPositionFromPoint | Message::CharPositionFromPointClose
+                );
+                let line_height = table.line_height.max(1);
+                let x = wparam as isize;
+                let y = lparam;
+                if close && y < 0 {
+                    return -1;
                 }
+                // Upstream maps the point's visible row through the
+                // display-line map; with wrap on, a document line
+                // spans several rows (its display offset plus the
+                // sub-line).
+                let mut row = y.div_euclid(line_height).max(0) as usize;
+                let mut line_doc = 0usize;
+                let mut found = false;
+                let line_count = self.doc.line_count();
+                for line in 0..line_count {
+                    if !self.doc.line_visible(line) {
+                        continue;
+                    }
+                    let (starts, _) = match self.line_layout(line) {
+                        Some(v) => v,
+                        None => (vec![0usize], Vec::new()),
+                    };
+                    let rows_here = starts.len().max(1);
+                    if row < rows_here {
+                        line_doc = line;
+                        found = true;
+                        break;
+                    }
+                    row -= rows_here;
+                }
+                if !found {
+                    return if close { -1 } else { self.doc.len() as isize };
+                }
+                let sub_line = row;
+                if line_doc >= self.doc.line_count() {
+                    return if close { -1 } else { self.doc.len() as isize };
+                }
+                let Some((starts, positions)) = self.line_layout(line_doc) else {
+                    return if close { -1 } else { 0 };
+                };
+                let num_chars = positions.len().saturating_sub(1);
+                let (range_start, range_end) = crate::wrap::sub_line_range(&starts, sub_line);
+                let range_end = range_end.min(num_chars);
+                let wrap_indent = self
+                    .line_wrap_indent(line_doc, &starts, &positions)
+                    .unwrap_or(0);
+                let mut px = x;
+                if sub_line > 0 {
+                    px += wrap_indent;
+                }
+                let pos_in_line = crate::wrap::find_position_from_x(
+                    &positions,
+                    range_start,
+                    range_end,
+                    px,
+                    char_position,
+                );
+                let pos_line_start = self.doc.line_start(line_doc).unwrap_or(0);
+                if pos_in_line < range_end {
+                    let raw = (pos_in_line + pos_line_start).min(self.doc.len());
+                    let snapped = self.doc.move_position_outside_char(raw, true);
+                    return snapped as isize;
+                }
+                if matches!(message, Message::SelectionFromPoint) {
+                    // Selection from point with a past-the-end click
+                    // keeps the end position (no virtual space from
+                    // the point path).
+                }
+                if close {
+                    if pos_in_line >= range_end && px < positions[range_end] {
+                        let raw = (range_end + pos_line_start).min(self.doc.len());
+                        let snapped = self.doc.move_position_outside_char(raw, true);
+                        return snapped as isize;
+                    }
+                    return -1;
+                }
+                (pos_line_start + num_chars) as isize
             }
             PointXFromPosition | PointYFromPosition => {
-                // Position-to-point needs the layout: 0.
-                0
+                // Upstream `LocationFromPosition` +
+                // `LineLayout::PointFromPosition`: the y is the display
+                // line times the line height; the x is the byte's
+                // offset inside its sub-line plus the wrap indent.
+                // Without metrics: 0.
+                let Some(table) = &self.width_table else {
+                    return 0;
+                };
+                let pos = self.clamp_pos(wparam as isize);
+                let line_doc = self.doc.line_from_position(pos);
+                let Some((starts, positions)) = self.line_layout(line_doc) else {
+                    return 0;
+                };
+                let line_start = self.doc.line_start(line_doc).unwrap_or(0);
+                let pos_in_line = pos - line_start;
+                let line_height = table.line_height.max(1);
+                if message == Message::PointYFromPosition {
+                    let line_start_set = self.doc.display_from_doc(line_doc);
+                    let sub = crate::wrap::sub_line_from_position(&starts, pos_in_line);
+                    return (line_start_set as isize + sub as isize) * line_height;
+                }
+                let wrap_indent = self
+                    .line_wrap_indent(line_doc, &starts, &positions)
+                    .unwrap_or(0);
+                let sub = crate::wrap::sub_line_from_position(&starts, pos_in_line);
+                let x = crate::wrap::x_of_position(&positions, &starts, pos_in_line);
+                if sub > 0 { x + wrap_indent } else { x }
             }
             FormatRange | FormatRangeFull => {
                 // The RangeToFormat wire struct's trailing character
@@ -2703,10 +2897,56 @@ impl Editor {
                 }
                 x
             }
-            TextHeight => 0,
+            TextHeight => match &self.width_table {
+                // Upstream: `vs.lineHeight`. No font: 0.
+                Some(table) => table.line_height,
+                None => 0,
+            },
             LinesSplit => {
-                // Upstream splits on the wrap width: without host
-                // metrics there is no layout to split by.
+                // Upstream `Editor::LinesSplit`: every wrap break
+                // point of each target line gains the document's EOL.
+                // pixel width 0 uses the wrap width; without host
+                // metrics there is no layout to split by (0, the
+                // documented no-metrics default).
+                let Some(_) = &self.width_table else {
+                    return 0;
+                };
+                let pixel_width = if wparam > 0 {
+                    wparam as isize
+                } else {
+                    self.wrap_width
+                };
+                let saved_wrap_width = self.wrap_width;
+                if pixel_width > 0 {
+                    self.wrap_width = pixel_width;
+                }
+                let (tstart, tend) = (
+                    self.target_start.min(self.target_end),
+                    self.target_start.max(self.target_end),
+                );
+                let mut line = self.doc.line_from_position(tstart);
+                let mut end = tend;
+                self.doc.begin_undo_action();
+                while let Some((starts, _)) = self.line_layout(line) {
+                    let line_start = self.doc.line_start(line).unwrap_or(0);
+                    let mut inserted_total = 0usize;
+                    for &brk in starts.iter().skip(1) {
+                        let at = line_start + inserted_total + brk;
+                        let eol = self.eol_bytes();
+                        if self.doc.insert_bytes(at, &eol).is_ok() {
+                            let len = eol.len();
+                            self.target_end += len;
+                            end += len;
+                            inserted_total += len;
+                        }
+                    }
+                    line += 1;
+                    if line > self.doc.line_from_position(end) {
+                        break;
+                    }
+                }
+                self.doc.end_undo_action();
+                self.wrap_width = saved_wrap_width;
                 0
             }
             AllocateLines => {

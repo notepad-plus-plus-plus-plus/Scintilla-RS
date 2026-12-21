@@ -45,6 +45,8 @@ pub struct WidthTable {
     pub space_width: isize,
     /// The average character width (`vstyle.aveCharWidth`).
     pub ave_char_width: isize,
+    /// The line height in pixels (`vstyle.lineHeight`).
+    pub line_height: isize,
 }
 
 impl WidthTable {
@@ -55,6 +57,19 @@ impl WidthTable {
             byte_widths: [width; 256],
             space_width: width,
             ave_char_width: width,
+            line_height: 16,
+        }
+    }
+
+    /// A monospace table with an explicit line height (upstream
+    /// `vs.lineHeight`: the font ascent + descent + line gap the host
+    /// measures).
+    pub fn uniform_with_height(width: isize, line_height: isize) -> Self {
+        Self {
+            byte_widths: [width; 256],
+            space_width: width,
+            ave_char_width: width,
+            line_height,
         }
     }
 
@@ -141,20 +156,24 @@ pub fn byte_positions(
 /// start; if no good point exists, take at least one character; the
 /// wrap indent shifts subsequent display lines right by the line's
 /// own indent.
-pub fn wrap_display_lines(line_bytes: &[u8], positions: &[isize], params: &WrapParams) -> usize {
-    // Upstream `LayoutLine` guard: a too-narrow window behaves as if
-    // one character fits.
+/// The display-line layout of one document line: the byte offsets
+/// (into the line, from its start) where each wrapped display line
+/// begins. Display line 0 always begins at 0; each entry after it is
+/// the break point `AddLineStart` records upstream. The vector's
+/// length is the display-line count.
+pub fn wrap_breaks(line_bytes: &[u8], positions: &[isize], params: &WrapParams) -> Vec<usize> {
     let width = params.wrap_width.max(20);
+    let mut starts = vec![0usize];
     if params.wrap_state == WRAP_NONE {
-        return 1;
+        return starts;
     }
     let num_chars = line_bytes.len();
     if num_chars == 0 {
-        return 1;
+        return starts;
     }
     let end_x = *positions.get(num_chars).unwrap_or(&0);
     if end_x < width {
-        return 1; // Common case: no wrapping needed.
+        return starts;
     }
 
     // Effective content width (upstream reserves space for the end
@@ -194,7 +213,6 @@ pub fn wrap_display_lines(line_bytes: &[u8], positions: &[isize], params: &WrapP
         }
     }
 
-    let mut lines = 1usize;
     let mut last_line_start = 0usize;
     let mut start_offset = content_width;
     let mut p = 0usize;
@@ -226,18 +244,101 @@ pub fn wrap_display_lines(line_bytes: &[u8], positions: &[isize], params: &WrapP
                 // Ensure at least one character on the display line.
                 last_good_break = last_line_start + 1;
             }
-            lines += 1;
-            if std::env::var("WRAP_TRACE").is_ok() {
-                eprintln!(
-                    "lines={lines} p={p} lgb={last_good_break} lls={last_line_start} so={start_offset} wi={wrap_indent} cw={content_width}"
-                );
-            }
+            starts.push(last_good_break);
             last_line_start = last_good_break;
             start_offset = positions[last_good_break] + content_width - wrap_indent;
             p = last_good_break + 1;
         }
     }
-    lines
+    starts
+}
+
+/// How many display lines the document line occupies at the wrap
+/// width: the break-point count (upstream `LineLayout::lines`).
+pub fn wrap_display_lines(line_bytes: &[u8], positions: &[isize], params: &WrapParams) -> usize {
+    wrap_breaks(line_bytes, positions, params).len()
+}
+
+/// The display-line (sub-line) range of one wrapped line (upstream
+/// `LineLayout::SubLineRange`): `[start, end)` byte offsets into the
+/// line, where `end` is the start of the next sub-line, or the
+/// line's character count for the last one.
+pub fn sub_line_range(starts: &[usize], sub_line: usize) -> (usize, usize) {
+    if sub_line + 1 < starts.len() {
+        (starts[sub_line], starts[sub_line + 1])
+    } else if sub_line < starts.len() {
+        (starts[sub_line], usize::MAX)
+    } else {
+        (0, 0)
+    }
+}
+
+/// Which display line a byte offset into the line falls on (upstream
+/// `SubLineFromPosition`): the last display line when the offset is at
+/// or past the last break.
+pub fn sub_line_from_position(starts: &[usize], pos_in_line: usize) -> usize {
+    if starts.len() <= 1 {
+        return 0;
+    }
+    let mut line = 0usize;
+    for (i, &start) in starts.iter().enumerate().skip(1) {
+        if start > pos_in_line {
+            break;
+        }
+        line = i;
+    }
+    line
+}
+
+/// Upstream `LineLayout::FindPositionFromX`: the byte offset whose
+/// cell contains pixel x. `char_position` returns the first
+/// character whose advance covers x; otherwise the boundary is the
+/// midpoint between characters. `positions` are the absolute byte
+/// x-positions of the line (extra entry at the end); the range is the
+/// display line's `[start, end)`.
+pub fn find_position_from_x(
+    positions: &[isize],
+    start: usize,
+    end: usize,
+    x: isize,
+    char_position: bool,
+) -> usize {
+    let end = end.min(positions.len().saturating_sub(1));
+    // Upstream `FindBefore`: the highest position whose byte x does
+    // not exceed x (binary search there; the linear equivalent).
+    let mut pos = start;
+    while pos < end && positions[pos + 1] <= x {
+        pos += 1;
+    }
+    while pos < end {
+        if char_position {
+            if x < positions[pos + 1] {
+                return pos;
+            }
+        } else if x < (positions[pos] + positions[pos + 1]) / 2 {
+            return pos;
+        }
+        pos += 1;
+    }
+    end
+}
+
+/// Upstream `LineLayout::PointFromPosition` (without the wrap-indent
+/// adjustment, which the caller applies): the pixel x of a byte
+/// offset inside its display line.
+pub fn x_of_position(positions: &[isize], starts: &[usize], pos_in_line: usize) -> isize {
+    let sub = sub_line_from_position(starts, pos_in_line);
+    let (range_start, range_end) = sub_line_range(starts, sub);
+    let range_end = if range_end == usize::MAX {
+        positions.len().saturating_sub(1)
+    } else {
+        range_end
+    };
+    let _ = range_end;
+    if pos_in_line >= positions.len() {
+        return *positions.last().unwrap_or(&0);
+    }
+    positions[pos_in_line] - positions[range_start]
 }
 
 impl WrapParams {

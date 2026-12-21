@@ -364,6 +364,24 @@ impl Document {
         }
     }
 
+    /// Upstream `Document::MovePositionOutsideChar`: snap `pos` off
+    /// the middle of a multi-byte character (forward with the CRLF
+    /// fusing check, backward without it here — the callers pass the
+    /// direction they need through `forward`).
+    pub fn move_position_outside_char(&self, pos: usize, forward: bool) -> usize {
+        let len = self.len();
+        if len == 0 {
+            return 0;
+        }
+        // A window that covers any 4-byte character around pos.
+        let start = pos.saturating_sub(crate::dbcs::UTF8_MAX_BYTES);
+        let end = (pos + crate::dbcs::UTF8_MAX_BYTES + 1).min(len);
+        let bytes = self.text.slice_copy(start..end);
+        let snapped =
+            crate::dbcs::move_position_outside_char(&bytes, pos.min(len) - start, forward, false);
+        (snapped + start).min(len)
+    }
+
     /// The bytes of `[start, start + len)` (clamped to the document);
     /// lexer instances read their input through this.
     pub fn bytes_range(&self, start: usize, len: usize) -> Vec<u8> {
