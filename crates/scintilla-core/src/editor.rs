@@ -2064,15 +2064,17 @@ impl Editor {
             SearchNext => {
                 let pattern = nul_terminated_input(io);
                 let word_chars = self.word_chars();
-                // Borrow the document bytes contiguously instead of copying.
-                let hay = self.doc.bytes_from(self.sel.caret());
+                // Upstream `Editor::SearchText`: the search runs from
+                // the *anchor* (`SCI_SEARCHANCHOR`) to the document end,
+                // not from the caret.
+                let hay = self.doc.bytes_from(self.search_anchor);
                 let m = find_forward(hay, 0, pattern, wparam as u32, &word_chars)
                     .ok()
                     .flatten();
                 match m {
                     Some(m) => {
-                        let start_abs = self.sel.caret() + m.start;
-                        let end_abs = self.sel.caret() + m.end;
+                        let start_abs = self.search_anchor + m.start;
+                        let end_abs = self.search_anchor + m.end;
                         self.set_sel_raw(start_abs, end_abs);
                         start_abs as isize
                     }
@@ -2082,7 +2084,8 @@ impl Editor {
             SearchPrev => {
                 let pattern = nul_terminated_input(io);
                 let word_chars = self.word_chars();
-                let hay = self.doc.bytes_to(self.sel.caret());
+                // Upstream: search from the anchor back to the start.
+                let hay = self.doc.bytes_to(self.search_anchor);
                 let m = find_backward(hay, hay.len(), pattern, wparam as u32, &word_chars)
                     .ok()
                     .flatten();

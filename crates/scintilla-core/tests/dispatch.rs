@@ -284,29 +284,46 @@ fn regex_replace_target_re_expands_groups() {
 fn search_next_prev_messages() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"cat catalog cat\0");
-    // SCI_SEARCHNEXT with whole-word flag: finds the first and then the last.
+    // Upstream semantics: SearchNext/SearchPrev search from the
+    // *anchor* set by SCI_SEARCHANCHOR (which pins it to the
+    // selection start), so the host re-anchors between searches.
     let flags = find_option::WHOLE_WORD as usize;
+    // Anchor at 0 (SearchAnchor pins the selection start).
+    send(&mut ed, 2366, 0, 0);
     assert_eq!(send_text(&mut ed, 2367, flags, 0, b"cat\0"), 0, "first cat");
     assert_eq!(send(&mut ed, 2008, 0, 0), 3, "caret at match end");
+    // Without re-anchoring, the same first match is found again.
+    assert_eq!(
+        send_text(&mut ed, 2367, flags, 0, b"cat\0"),
+        0,
+        "anchor did not move"
+    );
+    // Re-anchor at the caret, then continue.
+    send(&mut ed, 2366, 0, 0);
     assert_eq!(
         send_text(&mut ed, 2367, flags, 0, b"cat\0"),
         12,
-        "second cat"
+        "second cat after re-anchor"
     );
+    send(&mut ed, 2366, 0, 0);
     assert_eq!(send_text(&mut ed, 2367, flags, 0, b"cat\0"), -1, "no more");
-    // SCI_SEARCHPREV from the caret at the end.
+    // SCI_SEARCHPREV: anchor at the document end.
     send(&mut ed, 2025, 15, 0); // GotoPos end
+    send(&mut ed, 2366, 0, 0); // SearchAnchor pins it
     assert_eq!(
         send_text(&mut ed, 2368, flags, 0, b"cat\0"),
         12,
         "previous cat"
     );
     assert_eq!(send(&mut ed, 2008, 0, 0), 12, "caret at match start");
+    // Re-anchor at the selection start (12) and walk back once more.
+    send(&mut ed, 2366, 0, 0);
     assert_eq!(
         send_text(&mut ed, 2368, flags, 0, b"cat\0"),
         0,
         "first cat again"
     );
+    send(&mut ed, 2366, 0, 0);
     assert_eq!(send_text(&mut ed, 2368, flags, 0, b"cat\0"), -1);
 }
 

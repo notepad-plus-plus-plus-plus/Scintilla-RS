@@ -214,6 +214,12 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Search-anchor semantics fixed: `SCI_SEARCHNEXT`/`SCI_SEARCHPREV`
+  now search from the anchor pinned by `SCI_SEARCHANCHOR` to the
+  document end/start respectively (upstream `Editor::SearchText`),
+  not from the caret — the anchor moves only when the host re-anchors,
+  so repeated searches without `SCI_SEARCHANCHOR` keep finding the
+  same match, exactly like upstream.
 - Macro recording: `SCI_STARTRECORD`/`SCI_STOPRECORD` now emit real
   `SCN_MACRORECORD` (2009) steps through upstream's
   `Editor::NotifyMacroRecord` allow-list (111 messages, parsed from the
