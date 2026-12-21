@@ -1,30 +1,30 @@
 <div align="center">
 
-# Scintilla-RS
+# Edit
 
-**A Rust editing component speaking the Scintilla message interface.**
+**An independent, embeddable Rust text-editing engine.**
 
-The document engine behind [Notepad++++](https://github.com/notepad-plus-plus-plus-plus/notepad-plus-plus-plus-plus).
+The editing engine used by [Notepad](https://github.com/notepadrust/notepadrust),
+designed to work with [Syntax](https://github.com/notepadrust/Syntax), the
+first-party lexical analysis engine.
 
-[![CI](https://github.com/notepad-plus-plus-plus-plus/Scintilla-RS/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/notepad-plus-plus-plus-plus/Scintilla-RS/actions/workflows/ci.yml)
+[![CI](https://github.com/notepadrust/Edit/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/notepadrust/Edit/actions/workflows/ci.yml)
 
 </div>
 
-Scintilla-RS is an independent, pure-Rust implementation of the classic Scintilla
-editing-component API: a UTF-8 document model with per-byte styling, a persistent
-undo history, line-index tracking, and the `SCI_*` message surface that host
-applications use to drive an editor component.
-
-It is part of the Notepad++++ project, where it serves as the platform-independent
-editing engine that application crates and future platform adapters build on.
+Edit is an independent, pure-Rust text-editing engine: a UTF-8 document model
+with per-byte styling, a persistent undo history, line-index tracking, and a
+`SCI_*` message surface that host applications use to drive an editor
+component. It is reusable on its own, with no filesystem, thread, or GUI
+dependencies.
 
 ## Status
 
 Early development. The engine core (document, undo, styling, search, and a growing
 subset of the message interface) is implemented and tested. There is no platform
-frontend yet: Scintilla-RS is currently a library, not a windowed control. Do not
+frontend yet: Edit is currently a library, not a windowed control. Do not
 assume message coverage beyond the messages listed in
-[`crates/scintilla-core/src/messages.rs`](crates/scintilla-core/src/messages.rs).
+[`crates/edit/src/messages.rs`](crates/edit/src/messages.rs).
 
 ## Compatibility inventory
 
@@ -785,6 +785,8 @@ Development happens on `develop`; pull requests should target it. Read
 
 ## Project relationship
 
-Scintilla-RS is an independent implementation of the Scintilla message interface.
-Scintilla is a product of the Scintilla project (scintilla.org); this repository is
-not affiliated with or endorsed by it, and it contains no Scintilla source code.
+Edit is an independent first-party engine. The `SCI_*` message numbers and
+`SCFIND_*` flag values it dispatches follow the widely documented
+editing-component message interface so existing host code can be ported
+straight over; this repository is affiliated with no other project and
+contains no third-party engine source code.

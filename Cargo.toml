@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/scintilla-core"]
+members = ["crates/edit"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-authors = ["Notepad++++ contributors"]
-repository = "https://github.com/notepad-plus-plus-plus-plus/Scintilla-RS"
+authors = ["notepadrust contributors"]
+repository = "https://github.com/notepadrust/Edit"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

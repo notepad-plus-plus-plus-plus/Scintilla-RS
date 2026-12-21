@@ -1,6 +1,6 @@
-# Build Scintilla-RS
+# Build Edit
 
-Scintilla-RS is a plain Rust workspace with no platform-specific dependencies, so
+Edit is a plain Rust workspace with no platform-specific dependencies, so
 it builds and tests on any host with a Rust toolchain.
 
 ## Prerequisites

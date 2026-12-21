@@ -1,1 +1,5 @@
 /target
+
+# Debugging core dumps must never be committed.
+*.core
+core
