@@ -214,6 +214,28 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Caret and selection appearance (upstream `ViewStyle` fields): the
+  element-colour store (`element.rs`, upstream `ViewStyle::elementColours`)
+  with `SCI_SET/GET/RESETELEMENTCOLOUR`, `SCI_GETELEMENTISSET`,
+  `SCI_GETELEMENTALLOWSTRANSLUCENT`, `SCI_GETELEMENTBASECOLOUR`, keyed by
+  the exact `Element` wire numbers; the legacy colour setters write the
+  same entries (`SCI_SETSELFORE`/`SETSELBACK` set or reset the main and
+  additional selection elements, `SCI_SETCARETFORE`); `SCI_GET/SETSELALPHA`
+  (default `SC_ALPHA_NOALPHA`), `SCI_GET/SETSELEOLFILLED`, `SCI_GET/
+  SETCARETFORE`, `SCI_GET/SETCARETPERIOD` (default 500 ms, 0 off),
+  `SCI_GET/SETCARETLINEVISIBLE`, `SCI_GET/SETCARETLINEBACK`, `SCI_GET/
+  SETCARETLINEFRAME`, `SCI_GET/SETSELECTIONLAYER` and `CARETLINELAYER`
+  (`Layer` values), `SCI_GET/SETCARETLINEHIGHLIGHTSUBLINE`, `SCI_GET/
+  SETCARETSTICKY` (clamped to `CaretSticky::WhiteSpace`), `SCI_GET/
+  SETCARETWIDTH` (clamped 0..20), `SCI_GET/SETCARETSTYLE` (invalid
+  combinations fall back to the line caret), `SCI_GET/SETCARETBLINK`, and
+  `SCI_SETEMPTYSELECTION` (one empty range at the position, clamped).
+- The key-to-command map (`keymap.rs`): `SCI_ASSIGNCMDKEY` (2070) /
+  `SCI_CLEARCMDKEY` (2071) / `SCI_CLEARALLCMDKEYS` (2072) with the upstream
+  wParam encoding (`key = wParam & 0xFFFF`, `modifiers = wParam >> 16`),
+  overwrites on re-assignment, clearing by assigning `Message::Null`, and a
+  deterministic `BTreeMap` store exposed through the crate API for hosts
+  that route keyboard input.
 - The undo-actions inspection API (upstream `UndoHistory`): a new
   `Step::Container` variant models `SCI_PUSHUNDOACTIONTYPE` host markers
   (type bits `0xFF`, coalesce bit `0x100`) with `SCI_CHANGELASTUNDOACTIONTEXT`
