@@ -336,6 +336,10 @@ pub struct Editor {
     /// until the integration supplies them; the width-dependent
     /// messages keep their documented no-metrics defaults then.
     width_table: Option<crate::wrap::WidthTable>,
+    /// Per-style font metrics (upstream `vs.styles[style]`'s font):
+    /// a host-measured width table for each styled byte run. The
+    /// base table in `width_table` covers default-styled text.
+    style_width_tables: std::collections::BTreeMap<u8, crate::wrap::WidthTable>,
     /// The wrap width in pixels (upstream `Editor::wrapWidth`, the
     /// client text area width; supplied by the host window).
     wrap_width: isize,
@@ -531,6 +535,7 @@ impl Editor {
             pending_history_restore: None,
             pending_redo_key: None,
             width_table: None,
+            style_width_tables: std::collections::BTreeMap::new(),
             wrap_width: 0,
             wrap_visual_flags: 0,
             wrap_visual_flags_location: 0,
@@ -673,12 +678,47 @@ impl Editor {
     /// excluded). None without host metrics — the no-metrics default.
     fn line_layout(&self, line: usize) -> Option<(Vec<usize>, Vec<isize>)> {
         let table = self.width_table.as_ref()?;
+        let _ = table;
         let mut line_bytes = self.doc.line_bytes(line).ok()?;
         while matches!(line_bytes.last(), Some(b'\n') | Some(b'\r')) {
             line_bytes.pop();
         }
+        let line_start = self.doc.line_start(line).ok()?;
         let stops = self.tab_stops.stops_for(line);
-        let positions = crate::wrap::byte_positions(&line_bytes, table, self.tab_width, &stops);
+        let positions = if self.style_width_tables.is_empty() {
+            crate::wrap::byte_positions(&line_bytes, table, self.tab_width, &stops)
+        } else {
+            // Per-style metrics: each byte advances by its own
+            // style's table (upstream measures through
+            // `vs.styles[style].font`), tabs expanding in the tab's
+            // style.
+            let mut positions = Vec::with_capacity(line_bytes.len() + 1);
+            let mut x = 0isize;
+            let mut column = 0usize;
+            for (i, &byte) in line_bytes.iter().enumerate() {
+                positions.push(x);
+                let table_i = self
+                    .table_for_style(self.doc.style_at(line_start + i))
+                    .unwrap();
+                if byte == b'\t' {
+                    let next_stop = if stops.is_empty() {
+                        (column / self.tab_width.max(1) + 1) * self.tab_width.max(1)
+                    } else {
+                        match stops.iter().find(|&&s| s > column) {
+                            Some(&s) => s,
+                            None => (column / self.tab_width.max(1) + 1) * self.tab_width.max(1),
+                        }
+                    };
+                    x += table_i.width_of(byte) * (next_stop - column) as isize;
+                    column = next_stop;
+                } else {
+                    x += table_i.width_of(byte);
+                    column += 1;
+                }
+            }
+            positions.push(x);
+            positions
+        };
         let params = crate::wrap::WrapParams {
             wrap_state: self.wrap_mode,
             wrap_width: self.wrap_width,
@@ -749,6 +789,22 @@ impl Editor {
 
     pub fn set_char_width_table(&mut self, table: crate::wrap::WidthTable) {
         self.width_table = Some(table);
+    }
+
+    /// Supplies the font metrics for one style (upstream
+    /// `vs.styles[style]`'s measured font). `SCI_TEXTWIDTH` and the
+    /// line layout use it for bytes carrying that style byte; bytes
+    /// with no per-style table fall back to the base table.
+    pub fn set_style_width_table(&mut self, style: u8, table: crate::wrap::WidthTable) {
+        self.style_width_tables.insert(style, table);
+    }
+
+    /// The width table for a style byte: the per-style table when the
+    /// host supplied one, otherwise the base table.
+    fn table_for_style(&self, style: u8) -> Option<&crate::wrap::WidthTable> {
+        self.style_width_tables
+            .get(&style)
+            .or(self.width_table.as_ref())
     }
 
     /// The wrap width in pixels: the client text area's width the host
@@ -2871,10 +2927,12 @@ impl Editor {
             }
             GetMarginRight => self.margin_right as isize,
             TextWidth => {
-                // Upstream `Editor::TextWidth` measures through a
-                // `Surface`; headless the width comes from the host's
-                // supplied font metrics. No table, no font: 0.
-                let Some(table) = &self.width_table else {
+                // Upstream `Editor::TextWidth` measures through the
+                // style's own font (`vs.styles[wParam]`); headless the
+                // width comes from the host's supplied per-style
+                // metrics. No table, no font: 0.
+                let style = wparam.min(255) as u8;
+                let Some(table) = self.table_for_style(style).cloned() else {
                     return 0;
                 };
                 let bytes = nul_terminated_input(io);

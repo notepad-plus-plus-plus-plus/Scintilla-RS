@@ -214,6 +214,15 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Per-style font metrics (upstream `vs.styles[style]`'s fonts): the
+  host supplies one width table per style through
+  `Editor::set_style_width_table`; `SCI_TEXTWIDTH` measures with the
+  requested style's own font (tabs expanding in the same metrics),
+  and the line layout gives every byte its own style's advance — so
+  point mapping, wrapping, and `SCI_LINESSPLIT` all follow styled
+  widths automatically. Bytes with no per-style table fall back to
+  the base table from `Editor::set_char_width_table`, which also
+  remains the whole geometry when no per-style tables exist.
 - Point↔position mapping with host metrics (upstream
   `EditView::SPositionFromLocation`/`LocationFromPosition` +
   `LineLayout::FindPositionFromX`/`PointFromPosition`): the
