@@ -214,6 +214,15 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Document lifecycle and status: `SCI_SET/GETIDENTIFIER`,
+  `SCI_SET/GETSTATUS` (`SC_STATUS_*` storage), `SCI_GETDOCUMENTOPTIONS`
+  (0 — no special options), `SCI_ALLOCATE` (reserves line-start capacity
+  for a size estimate), and the document family — this engine is
+  single-document, so `SCI_CREATEDOCUMENT`/`SCI_CREATELOADER` return
+  distinct increasing ids (the loader also pre-allocates capacity),
+  `SCI_ADDREF/RELEASEDOCUMENT` count references, and
+  `SCI_SETDOCPOINTER` is a documented no-op (hosts use document crates
+  directly).
 - Mouse state and multi-selection extras: `SCI_SET/GETMOUSEDWELLTIME`,
   `SCI_SET/GETMOUSEDOWNCAPTURES` (on by default),
   `SCI_SET/GETMOUSESELECTIONRECTANGULARSWITCH`, `SCI_SET/GETDRAGDROPENABLED`

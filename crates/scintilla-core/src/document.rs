@@ -341,6 +341,14 @@ impl Document {
     }
 
     /// Number of lines; an empty document has one line.
+    /// `SCI_ALLOCATE` / upstream `Document::Allocate`: reserve line-start
+    /// capacity for a document of `bytes` (an estimate — one line per
+    /// 64 bytes, upstream keeps at least one).
+    pub fn allocate(&mut self, bytes: usize) {
+        let estimated_lines = (bytes / 64).max(1);
+        self.line_starts.reserve(estimated_lines);
+    }
+
     pub fn line_count(&self) -> usize {
         self.line_starts.len()
     }

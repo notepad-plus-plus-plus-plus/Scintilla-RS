@@ -88,6 +88,15 @@ pub struct Editor {
     additional_carets_blink: bool,
     /// `SCI_SETADDITIONALCARETSVISIBLE` flag (default on).
     additional_carets_visible: bool,
+    /// `SCI_SETIDENTIFIER` control ID.
+    identifier: isize,
+    /// `SCI_SETSTATUS` status code (`SC_STATUS_*`).
+    status: isize,
+    /// Bookkeeping for the document lifecycle messages: this engine is
+    /// single-document, so `SCI_CREATEDOCUMENT`/`ADDREF`/`RELEASE` track
+    /// counts instead of switching the active document.
+    doc_refs: usize,
+    created_docs: usize,
     /// Capture groups of the last successful regex `SearchInTarget`.
     last_captures: Option<Vec<Option<Vec<u8>>>>,
     /// `SCI_SETMULTIPLESELECTION` flag.
@@ -278,6 +287,10 @@ impl Editor {
             drag_drop_enabled: true,
             additional_carets_blink: true,
             additional_carets_visible: true,
+            identifier: 0,
+            status: 0,
+            doc_refs: 1,
+            created_docs: 0,
             last_captures: None,
             multiple_selection: false,
             additional_selection_typing: false,
@@ -1686,6 +1699,49 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Document lifecycle and status ------------------------------------
+            SetIdentifier => {
+                self.identifier = wparam as isize;
+                0
+            }
+            GetIdentifier => self.identifier,
+            GetDocumentOptions => 0,
+            CreateDocument => {
+                // Single-document engine: create is counted, not switched.
+                self.created_docs += 1;
+                self.created_docs as isize
+            }
+            AddRefDocument => {
+                self.doc_refs = self.doc_refs.saturating_add(1);
+                0
+            }
+            ReleaseDocument => {
+                self.doc_refs = self.doc_refs.saturating_sub(1);
+                0
+            }
+            CreateLoader => {
+                // Like CreateDocument but for background loading: the
+                // engine pre-allocates the requested capacity.
+                self.doc.allocate(wparam);
+                self.created_docs += 1;
+                self.created_docs as isize
+            }
+            SetDocPointer => {
+                // No document switching in the embedded engine; the host
+                // uses document crates directly.
+                0
+            }
+            Allocate => {
+                // Upstream Document::Allocate: pre-allocate line memory.
+                self.doc.allocate(wparam);
+                0
+            }
+            SetStatus => {
+                self.status = wparam as isize;
+                0
+            }
+            GetStatus => self.status,
 
             // ---- Mouse state and multi-selection extras -------------------------
             SetMouseDwellTime => {
