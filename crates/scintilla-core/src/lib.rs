@@ -16,6 +16,7 @@
 
 pub mod autoc;
 pub mod change_history;
+pub mod charclass;
 pub mod decorations;
 pub mod document;
 pub mod editor;

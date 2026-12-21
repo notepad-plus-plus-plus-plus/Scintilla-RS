@@ -214,6 +214,17 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Character classification (`charclass.rs`, a faithful port of upstream
+  `CharClassify`): four per-byte classes (space/newLine/word/punctuation)
+  with upstream defaults (`\r`/`\n` newLine, controls + space → space,
+  bytes ≥ 0x80 + ASCII alphanumerics + `_` → word). `SCI_SETWORDCHARS`
+  now REPLACES the word set like upstream (previously it unioned into a
+  bool override); `SCI_SET/GETWHITESPACECHARS`,
+  `SCI_SET/GETPUNCTUATIONCHARS`, `SCI_SETCHARSDEFAULT`. Word navigation,
+  word-part moves, and `SCI_ISRANGEWORD` read the same table.
+  Also `SCI_SET/GETEXTRAASCENT`/`EXTRADESCENT`, `SCI_SET/GETBIDIRECTIONAL`
+  (stored — platform subclasses implement rendering), and
+  `SCI_SET/GETFONTLOCALE` (`StringResult` convention).
 - Scroll and position state: `SCI_SET/GETFIRSTVISIBLELINE`,
   `SCI_SET/GETXOFFSET`, `SCI_LINESCROLL` (moves the top line by lParam
   and the x offset by wParam, returns 1 like upstream),

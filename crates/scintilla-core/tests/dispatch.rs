@@ -314,16 +314,17 @@ fn search_next_prev_messages() {
 fn word_chars_messages() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"one two\0");
-    // Default: no override; GetWordChars returns an empty string.
-    let mut out = [0u8; 8];
+    // Default (upstream CharClassify): alphanumerics, `_`, and bytes
+    // >= 0x80 are the word class: 26 + 26 + 10 + 1 + 128 = 191 members.
+    let mut out = [0u8; 256];
     let (n, _) = send_query(&mut ed, 2646, 0, 0, &mut out);
-    assert_eq!(n, 0);
-    // SetWordChars to letters only (digits and _ excluded).
+    assert_eq!(n, 191);
+    // SetWordChars REPLACES the word set (upstream contract).
     send_text(&mut ed, 2077, 0, 0, b"abcdefghijklmnop\0");
     let mut out2 = [0u8; 64];
     let (n2, chars) = send_query(&mut ed, 2646, 0, 0, &mut out2);
     assert_eq!(n2, 16);
-    assert_eq!(chars, b"abcdefghijklmnop");
+    assert_eq!(&chars[..16], b"abcdefghijklmnop");
 }
 
 #[test]

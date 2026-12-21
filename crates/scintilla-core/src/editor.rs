@@ -6,6 +6,7 @@
 //! crate maps raw pointers onto the same adapter, keeping the boundary small.
 
 use crate::autoc::AutoComplete;
+use crate::charclass::{CLASS_SPACE, CLASS_WORD, CharClassify};
 use crate::document::{Document, EolMode, Error as DocError};
 use crate::element::{
     ELEMENT_CARET, ELEMENT_SELECTION_ADDITIONAL_BACK, ELEMENT_SELECTION_ADDITIONAL_TEXT,
@@ -17,8 +18,7 @@ use crate::messages::Message;
 use crate::notification::{AutoCNotification, autoc_codes};
 use crate::notification::{Modification, modification_flags};
 use crate::search::{
-    compile_regex, default_word_chars, expand_replacement, find_backward, find_forward,
-    find_option, is_word_byte, owned_captures,
+    compile_regex, expand_replacement, find_backward, find_forward, find_option, owned_captures,
 };
 use crate::selection::{SEL_LINES, SEL_RECTANGLE, Selection, SelectionRange};
 use crate::styletable::{MarginTable, MarkerTable, StyleTable};
@@ -67,7 +67,15 @@ pub struct Editor {
     target_end: usize,
     search_flags: u32,
     tab_width: usize,
-    word_chars_override: Option<[bool; 256]>,
+    /// The per-byte character classification (upstream `CharClassify`).
+    char_classify: CharClassify,
+    /// `SCI_SETBIDIRECTIONAL` state (stored; rendering decides).
+    bidirectional: i32,
+    /// `SCI_SETFONTLOCALE` name.
+    font_locale: String,
+    /// `SCI_SETEXTRAASCENT` / `EXTRADESCENT` pixels.
+    extra_ascent: isize,
+    extra_descent: isize,
     /// Capture groups of the last successful regex `SearchInTarget`.
     last_captures: Option<Vec<Option<Vec<u8>>>>,
     /// `SCI_SETMULTIPLESELECTION` flag.
@@ -247,7 +255,11 @@ impl Editor {
             target_end: 0,
             search_flags: 0,
             tab_width: 8,
-            word_chars_override: None,
+            char_classify: CharClassify::default_with_word(),
+            bidirectional: 0,
+            font_locale: String::new(),
+            extra_ascent: 0,
+            extra_descent: 0,
             last_captures: None,
             multiple_selection: false,
             additional_selection_typing: false,
@@ -726,10 +738,7 @@ impl Editor {
     }
 
     fn word_chars(&self) -> [bool; 256] {
-        match &self.word_chars_override {
-            Some(table) => *table,
-            None => default_word_chars(),
-        }
+        self.char_classify.word_table()
     }
 
     /// Computes the target position of a caret-movement command
@@ -1448,24 +1457,21 @@ impl Editor {
             }
             GetTabWidth => self.tab_width as isize,
             SetWordChars => {
+                // Upstream: the listed bytes become word class and every
+                // other byte loses it (SetCharClasses after clearing the
+                // word class, applied by the SCI contract: the custom list
+                // REPLACES the word set).
                 let bytes = nul_terminated_input(io);
-                let mut table = [false; 256];
-                for &b in bytes {
-                    table[b as usize] = true;
-                }
-                self.word_chars_override = Some(table);
+                let mut cc = CharClassify::new();
+                cc.set_default(false);
+                cc.set_chars(bytes, CLASS_WORD);
+                self.char_classify = cc;
                 0
             }
-            GetWordChars => match &self.word_chars_override {
-                Some(table) => {
-                    let chars: Vec<u8> = (0u16..256)
-                        .map(|b| b as u8)
-                        .filter(|&b| is_word_byte(b, table))
-                        .collect();
-                    io.write_output(&chars) as isize
-                }
-                None => 0,
-            },
+            GetWordChars => {
+                let chars = self.char_classify.chars_of_class(CLASS_WORD);
+                io.write_output(&chars) as isize
+            }
 
             // ---- Search ----------------------------------------------
             SetSearchFlags => {
@@ -1662,6 +1668,57 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Character classes, bidirectional, font locale ------------------
+            SetWhitespaceChars => {
+                let bytes = nul_terminated_input(io);
+                self.char_classify.set_chars(bytes, CLASS_SPACE);
+                0
+            }
+            GetWhitespaceChars => {
+                let chars = self.char_classify.chars_of_class(CLASS_SPACE);
+                io.write_output(&chars) as isize
+            }
+            SetPunctuationChars => {
+                let bytes = nul_terminated_input(io);
+                self.char_classify
+                    .set_chars(bytes, crate::charclass::CLASS_PUNCTUATION);
+                0
+            }
+            GetPunctuationChars => {
+                let chars = self
+                    .char_classify
+                    .chars_of_class(crate::charclass::CLASS_PUNCTUATION);
+                io.write_output(&chars) as isize
+            }
+            SetCharsDefault => {
+                // Upstream SetDefaultCharClasses(true).
+                self.char_classify.set_default(true);
+                0
+            }
+            SetExtraAscent => {
+                self.extra_ascent = wparam as isize;
+                0
+            }
+            GetExtraAscent => self.extra_ascent,
+            SetExtraDescent => {
+                self.extra_descent = wparam as isize;
+                0
+            }
+            GetExtraDescent => self.extra_descent,
+            SetBidirectional => {
+                // Platform subclasses implement this; stored only.
+                self.bidirectional = wparam as i32;
+                0
+            }
+            GetBidirectional => self.bidirectional as isize,
+            SetFontLocale => {
+                self.font_locale = String::from_utf8_lossy(nul_terminated_input(io))
+                    .trim_end_matches('\0')
+                    .to_string();
+                0
+            }
+            GetFontLocale => io.write_output(self.font_locale.as_bytes()) as isize,
 
             // ---- Scroll and position state ----------------------------------------
             SetFirstVisibleLine => {
@@ -2659,13 +2716,10 @@ impl Editor {
                 let start = wparam;
                 let end = (lparam.max(0) as usize).min(self.doc.len());
                 let words = self.word_chars();
-                let inside = start < end
-                    && (start..end)
-                        .all(|pos| crate::search::is_word_byte(self.doc.byte_at(pos), &words));
-                let prev_word =
-                    start > 0 && crate::search::is_word_byte(self.doc.byte_at(start - 1), &words);
-                let next_word = end < self.doc.len()
-                    && crate::search::is_word_byte(self.doc.byte_at(end), &words);
+                let inside =
+                    start < end && (start..end).all(|pos| words[self.doc.byte_at(pos) as usize]);
+                let prev_word = start > 0 && words[self.doc.byte_at(start - 1) as usize];
+                let next_word = end < self.doc.len() && words[self.doc.byte_at(end) as usize];
                 (inside && !prev_word && !next_word) as isize
             }
             SetIdleStyling => {
