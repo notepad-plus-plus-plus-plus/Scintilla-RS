@@ -1621,6 +1621,65 @@ impl Editor {
                 }
             }
 
+            // ---- Autocomplete options -------------------------------------------
+            AutoCSetStyle => {
+                self.autoc.style = wparam as i32;
+                0
+            }
+            AutoCGetStyle => self.autoc.style as isize,
+            AutoCSetOptions => {
+                self.autoc.options = wparam as i32;
+                0
+            }
+            AutoCGetOptions => self.autoc.options as isize,
+            AutoCSetDropRestOfWord => {
+                self.autoc.drop_rest_of_word = wparam != 0;
+                0
+            }
+            AutoCGetDropRestOfWord => self.autoc.drop_rest_of_word as isize,
+            RegisterImage => {
+                // wParam names the image; the input buffer carries the XPM.
+                let name = String::from_utf8_lossy(nul_terminated_input(io))
+                    .trim_end_matches('\0')
+                    .to_string();
+                self.autoc.images.insert(name, io.input.to_vec());
+                0
+            }
+            ClearRegisteredImages => {
+                self.autoc.images.clear();
+                0
+            }
+            AutoCSetTypeSeparator => {
+                self.autoc.type_separator = char::from_u32(wparam as u32).unwrap_or('?');
+                0
+            }
+            AutoCGetTypeSeparator => self.autoc.type_separator as isize,
+            AutoCSetMaxWidth => {
+                self.autoc.max_width = wparam as isize;
+                0
+            }
+            AutoCGetMaxWidth => self.autoc.max_width,
+            AutoCSetMaxHeight => {
+                self.autoc.max_height = wparam as isize;
+                0
+            }
+            AutoCGetMaxHeight => self.autoc.max_height,
+            AutoCSetImageScale => {
+                self.autoc.image_scale = wparam as isize;
+                0
+            }
+            AutoCGetImageScale => self.autoc.image_scale,
+            AutoCSetMulti => {
+                self.autoc.multi = wparam as i32;
+                0
+            }
+            AutoCGetMulti => self.autoc.multi as isize,
+            AutoCSetCaseInsensitiveBehaviour => {
+                self.autoc.case_insensitive_behaviour = wparam as i32;
+                0
+            }
+            AutoCGetCaseInsensitiveBehaviour => self.autoc.case_insensitive_behaviour as isize,
+
             // ---- Whitespace, view flags, zoom ---------------------------------
             SetViewWS => {
                 self.view_ws = wparam as i32;

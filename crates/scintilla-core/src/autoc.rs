@@ -33,6 +33,26 @@ pub struct AutoComplete {
     pub list_type: i32,
     /// `SCI_AUTOCSETORDER` (upstream `SC_ORDER_*`).
     pub order: i32,
+    /// `SCI_AUTOCSETSTYLE` style index for the list.
+    pub style: i32,
+    /// `SCI_AUTOCSETOPTIONS` bits (`SC_AUTOC_*`).
+    pub options: i32,
+    /// `SCI_AUTOCSETDROPRESTOFWORD`.
+    pub drop_rest_of_word: bool,
+    /// `SCI_AUTOCSETTYPESEPARATOR` (default '?' upstream).
+    pub type_separator: char,
+    /// `SCI_AUTOCSETMAXWIDTH` (0 = automatic).
+    pub max_width: isize,
+    /// `SCI_AUTOCSETMAXHEIGHT` (0 = automatic; default 5 upstream).
+    pub max_height: isize,
+    /// `SCI_AUTOCSETIMAGESCALE` percent (100 = unscaled).
+    pub image_scale: isize,
+    /// `SCI_AUTOCSETMULTI` (`SC_MULTIAUTO_*`).
+    pub multi: i32,
+    /// `SCI_AUTOCSETCASEINSENSITIVEBEHAVIOUR` (`SC_CASEINSENSITIVEBEHAVIOUR_*`).
+    pub case_insensitive_behaviour: i32,
+    /// Registered `SCI_REGISTERIMAGE` XPM images by name.
+    pub images: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 impl Default for AutoComplete {
@@ -51,6 +71,16 @@ impl Default for AutoComplete {
             stops: String::new(),
             list_type: 0,
             order: 0,
+            style: 33,
+            options: 0,
+            drop_rest_of_word: false,
+            type_separator: '?',
+            max_width: 0,
+            max_height: 5,
+            image_scale: 100,
+            multi: 0,
+            case_insensitive_behaviour: 0,
+            images: std::collections::BTreeMap::new(),
         }
     }
 }
