@@ -214,6 +214,19 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Undo selection history (upstream `Editor::RestoreSelection` +
+  `ModelState::historyForUndo/historyForRedo`): user edits stage the
+  selection against the undo action they precede; a user edit that
+  spans several flat undo steps (selection replacement = delete +
+  insert, recorded as one group) commits the staged snapshot keyed to
+  the action frontier, with the first snapshot winning on coalesced
+  actions exactly like upstream. Undo restores the pre-edit selection
+  (reading `current + 1`), records the settled post-undo selection
+  for the matching redo (keyed by the pre-undo index the redo returns
+  to), and redo restores it; the restore applies after the
+  event-driven selection moves settle. `SCI_SETUNDOCURRENT` truncates
+  both stacks with the redo history (upstream `TruncateUndo`), and
+  `SCI_SETUNDOSELECTIONHISTORY` disables the whole machinery.
 - Lexer-instance contract (upstream `ILexer5` through
   `LexInterface`/`LexState`): a new `lexer_instance` trait takes the
   place of the `SCI_SETILEXER` pointer handoff — raw C pointers cannot

@@ -318,6 +318,20 @@ pub struct Editor {
     wrap_indent_mode: i32,
     /// `SCI_SETWRAPSTARTINDENT` (visual start indent, default 4).
     wrap_start_indent: i32,
+    /// Undo selection history (upstream `ModelState::historyForUndo`):
+    /// the staged snapshot (index + serialized selection) and the
+    /// committed stack, keyed by undo action index.
+    undo_sel_index: isize,
+    undo_sel_staged: Option<String>,
+    undo_sel_stack: std::collections::BTreeMap<isize, String>,
+    /// Redo selection history (upstream `historyForRedo`).
+    redo_sel_stack: std::collections::BTreeMap<isize, String>,
+    /// A pending undo/redo selection restore, applied after the
+    /// event-driven selection moves in `send`.
+    pending_history_restore: Option<bool>,
+    /// The undo stack index the pending undo started from: the redo
+    /// matching that undo ends there, so it is the redo-snapshot key.
+    pending_redo_key: Option<isize>,
     /// The host-measured font metrics (upstream `vstyle` widths). None
     /// until the integration supplies them; the width-dependent
     /// messages keep their documented no-metrics defaults then.
@@ -510,6 +524,12 @@ impl Editor {
             wrap_mode: 0,
             wrap_indent_mode: 0,
             wrap_start_indent: 4,
+            undo_sel_index: -1,
+            undo_sel_staged: None,
+            undo_sel_stack: std::collections::BTreeMap::new(),
+            redo_sel_stack: std::collections::BTreeMap::new(),
+            pending_history_restore: None,
+            pending_redo_key: None,
             width_table: None,
             wrap_width: 0,
             wrap_visual_flags: 0,
@@ -571,6 +591,66 @@ impl Editor {
     /// by an edit (upstream `NotifyNeedShown`).
     pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
         std::mem::take(&mut self.need_shown)
+    }
+
+    /// Upstream `ModelState::RememberSelectionForUndo`: stage the
+    /// current selection against the undo index it precedes (called
+    /// on user edits with `USER | BEFORE_*` semantics).
+    fn remember_selection_for_undo(&mut self, index: isize) {
+        self.undo_sel_index = index;
+        self.undo_sel_staged = Some(self.sel.to_serialized());
+    }
+
+    /// Upstream `ModelState::RememberSelectionOntoStack`: commit the
+    /// staged snapshot when the next undo action landed at
+    /// `staged_index + 1` (coalesced actions keep the first snapshot).
+    fn remember_selection_onto_stack(&mut self, index: isize) {
+        // The staged snapshot keys to the action that follows the
+        // staged undo current; a user edit can span several flat undo
+        // steps (a group), so the after-current can be further ahead.
+        // The first snapshot on a key wins (upstream: coalesced actions
+        // keep the first selection).
+        if self.undo_sel_index >= 0 {
+            let key = self.undo_sel_index + 1;
+            if !self.undo_sel_stack.contains_key(&key) {
+                if let Some(snap) = self.undo_sel_staged.take() {
+                    self.undo_sel_stack.insert(key, snap);
+                }
+            } else {
+                self.undo_sel_staged = None;
+            }
+        }
+        let _ = index;
+    }
+
+    /// Upstream `Editor::RestoreSelection` without the scroll
+    /// tracking: restore the history selection for the undo/redo
+    /// direction (`undo` reads `current + 1` because the undo already
+    /// happened; `redo` reads `current`). Returns true when a stored
+    /// selection was applied.
+    fn restore_selection_history(&mut self, history_undo: bool) -> bool {
+        let index = self.doc.undo_current() + if history_undo { 1 } else { 0 };
+        let snapshot = if history_undo {
+            self.undo_sel_stack.get(&index).cloned()
+        } else {
+            self.redo_sel_stack.get(&index).cloned()
+        };
+        match snapshot {
+            Some(s) if !s.is_empty() => {
+                let restored = crate::selection::Selection::from_serialized(&s);
+                self.sel = restored;
+                self.main_repositioned = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Upstream `ModelState::TruncateUndo`: drop history entries at or
+    /// after `index` (on `SCI_SETUNDOCURRENT` rewinds).
+    fn truncate_selection_history(&mut self, index: isize) {
+        self.undo_sel_stack.retain(|&k, _| k < index);
+        self.redo_sel_stack.retain(|&k, _| k < index);
     }
 
     /// Attaches a lexer instance (upstream `SCI_SETILEXER` /
@@ -1645,6 +1725,15 @@ impl Editor {
         if self.recording {
             self.record_step(message, wparam, lparam, io);
         }
+        // Upstream `Editor::NotifyModified`: before a user edit the
+        // selection is staged for the undo history
+        // (`RememberSelectionForUndo(UndoCurrent())`), and after the
+        // edit it lands on the stack (`RememberSelectionOntoStack`).
+        let history_edit = self.undo_selection_history && user_edit_message(message);
+        let stage_undo_current = self.doc.undo_current();
+        if history_edit {
+            self.remember_selection_for_undo(stage_undo_current);
+        }
         let result = self.send_inner(message, wparam, lparam, io);
         // Upstream `NotifyModified`: document edits move every selection
         // range by the `MoveForInsertDelete` rule. When the dispatched
@@ -1653,6 +1742,10 @@ impl Editor {
         // ranges follow the edit.
         let events = self.doc.drain_modifications();
         let mut edits = false;
+        if history_edit && !events.is_empty() {
+            let after = self.doc.undo_current();
+            self.remember_selection_onto_stack(after);
+        }
         for event in &events {
             let insertion = event.modification_type & modification_flags::INSERT_TEXT != 0;
             let deletion = event.modification_type & modification_flags::DELETE_TEXT != 0;
@@ -1666,6 +1759,27 @@ impl Editor {
                 } else {
                     self.sel
                         .move_positions(insertion, event.position, event.length);
+                }
+            }
+        }
+
+        // Upstream `Editor::RestoreSelection` + the undo path's
+        // `RememberSelectionForRedoOntoStack`: the history snapshot
+        // replaces the selection after the event-driven moves settle,
+        // and an undo records the settled selection for the redo.
+        if let Some(history_undo) = self.pending_history_restore.take() {
+            if self.undo_selection_history {
+                if history_undo {
+                    // Upstream `RememberSelectionForRedoOntoStack`:
+                    // the settled post-undo selection is what the
+                    // matching redo (which returns to the pre-undo
+                    // index) restores.
+                    let index = self.pending_redo_key.take().unwrap_or_default();
+                    self.restore_selection_history(true);
+                    let settled = self.sel.to_serialized();
+                    self.redo_sel_stack.insert(index, settled);
+                } else {
+                    self.restore_selection_history(false);
                 }
             }
         }
@@ -1845,8 +1959,29 @@ impl Editor {
             }
 
             // ---- Undo ------------------------------------------------
-            Undo => self.doc.undo() as isize,
-            Redo => self.doc.redo() as isize,
+            Undo => {
+                let pre_undo_current = self.doc.undo_current();
+                let done = self.doc.undo();
+                if done {
+                    // Upstream `RememberSelectionForRedoOntoStack` on
+                    // the undo path. The snapshot taken in `send`
+                    // (after the event-driven moves and the history
+                    // restore settle) is what the matching redo
+                    // restores.
+                    // The redo that matches this undo ends back at
+                    // the pre-undo current: that is the redo stack key.
+                    self.pending_redo_key = Some(pre_undo_current);
+                    self.pending_history_restore = Some(true);
+                }
+                done as isize
+            }
+            Redo => {
+                let done = self.doc.redo();
+                if done && self.undo_selection_history {
+                    self.pending_history_restore = Some(false);
+                }
+                done as isize
+            }
             CanUndo => self.doc.can_undo() as isize,
             CanRedo => self.doc.can_redo() as isize,
             EmptyUndoBuffer => {
@@ -3940,6 +4075,10 @@ impl Editor {
             GetUndoTentative => self.doc.undo_tentative(),
             SetUndoCurrent => {
                 self.doc.set_undo_current(wparam as isize);
+                // Upstream `ModelState::TruncateUndo`: the history
+                // beyond the rewind point is dropped with the redo
+                // steps.
+                self.truncate_selection_history(wparam as isize);
                 0
             }
             GetUndoCurrent => self.doc.undo_current(),
@@ -5850,5 +5989,48 @@ fn macro_recordable(message: Message) -> bool {
             | MoveSelectedLinesDown
             | ScrollToStart
             | ScrollToEnd
+    )
+}
+
+/// True for the messages that count as user edits for the undo
+/// selection history (upstream stages on `USER | BEFORE_INSERT` /
+/// `BEFORE_DELETE` modification events; headless, the editing command
+/// set is the equivalent trigger).
+fn user_edit_message(message: Message) -> bool {
+    use Message::*;
+    matches!(
+        message,
+        ReplaceSel
+            | AddText
+            | InsertText
+            | AppendText
+            | Clear
+            | ClearAll
+            | Cut
+            | Paste
+            | DeleteBack
+            | DeleteBackNotLine
+            | DelWordLeft
+            | DelWordRight
+            | DelWordRightEnd
+            | DelLineLeft
+            | DelLineRight
+            | LineDelete
+            | LineCut
+            | NewLine
+            | Tab
+            | BackTab
+            | LineIndent
+            | LineDedent
+            | FormFeed
+            | LineTranspose
+            | LineReverse
+            | LineDuplicate
+            | SelectionDuplicate
+            | LowerCase
+            | UpperCase
+            | CharLeftRectExtend
+            | MoveSelectedLinesUp
+            | MoveSelectedLinesDown
     )
 }
