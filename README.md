@@ -214,6 +214,15 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- AutoComplete engine behaviour (upstream `AutoComplete.cxx`):
+  `SCI_AUTOCSETORDER` with `SC_ORDER_PERFORMSORT` really sorts the
+  list (case-aware, shorter-first ties) while `SC_ORDER_CUSTOM`/
+  `PRESORTED` keep the host's order; `SCI_AUTOCCSELECT` now follows
+  the upstream select semantics — first match under the case rules,
+  `SC_CASEINSENSITIVEBEHAVIOUR_RESPECTCASE` prefers an exact-case
+  match, a no-match with autoHide (the default) cancels the list and
+  emits `SCN_AUTOCCANCELLED`, and without autoHide the selection
+  clears to -1 (`SCI_AUTOCCURRENT`) while the list stays shown.
 - Search-anchor semantics fixed: `SCI_SEARCHNEXT`/`SCI_SEARCHPREV`
   now search from the anchor pinned by `SCI_SEARCHANCHOR` to the
   document end/start respectively (upstream `Editor::SearchText`),

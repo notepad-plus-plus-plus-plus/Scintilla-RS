@@ -4459,7 +4459,19 @@ impl Editor {
             AutoCSelect => {
                 let prefix = String::from_utf8_lossy(sized_input(io, wparam)).into_owned();
                 if self.autoc.active {
+                    let was_active = self.autoc.active;
                     self.autoc.select(&prefix);
+                    // Upstream `AutoComplete::Select` cancels the list
+                    // on a no-match under autoHide; the host sees
+                    // `SCN_AUTOCCANCELLED`.
+                    if was_active && !self.autoc.active {
+                        self.autoc_notifications.push(AutoCNotification {
+                            code: crate::notification::autoc_codes::AUTOCCANCELLED,
+                            text: String::new(),
+                            position: self.autoc.pos_start,
+                            list_type: self.autoc.list_type,
+                        });
+                    }
                 }
                 0
             }
@@ -4505,7 +4517,15 @@ impl Editor {
                 0
             }
             AutoCGetAutoHide => self.autoc.auto_hide as isize,
-            AutoCGetCurrent => self.autoc.current as isize,
+            AutoCGetCurrent => {
+                // Upstream `ListBox::GetSelection`: -1 when nothing is
+                // selected (a failed non-autoHide select).
+                if self.autoc.current == usize::MAX {
+                    -1
+                } else {
+                    self.autoc.current as isize
+                }
+            }
             AutoCGetCurrentText => {
                 // wparam is the buffer size; write the item NUL-terminated.
                 let text = self.autoc.current_text().unwrap_or("");
