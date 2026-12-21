@@ -951,6 +951,96 @@ impl Editor {
         lparam as i32
     }
 
+    /// Upstream `Editor::PageMove` semantics with a headless page: the
+    /// scroll amount is `LinesToScroll() - 1` floored at 1, so the caret
+    /// moves one line per page step here.
+    fn page_move(&mut self, direction: isize, extend: bool) {
+        self.move_all_carets_by_lines(direction, extend);
+    }
+
+    /// Moves every caret `delta` document lines (the headless page step).
+    fn move_all_carets_by_lines(&mut self, delta: isize, extend: bool) {
+        let materialized = self.sel_ranges();
+        let mut new_ranges: Vec<SelectionRange> = Vec::with_capacity(materialized.len());
+        for range in materialized {
+            let line = self.doc.line_from_position(range.caret) as isize;
+            let new_line = (line + delta).clamp(0, self.doc.line_count() as isize - 1);
+            let new_pos = self
+                .doc
+                .line_start(new_line as usize)
+                .unwrap_or(range.caret);
+            let anchor = if extend { range.anchor } else { new_pos };
+            new_ranges.push(SelectionRange::new(anchor, new_pos));
+        }
+        self.sel.set_ranges(new_ranges);
+        self.main_repositioned = true;
+        self.automatic_fold_show();
+    }
+
+    /// Upstream `DelCharBack`: deletes the byte before the caret; at a
+    /// line start deletes the line terminator when `allow_line_break`.
+    fn del_char_back(&mut self, allow_line_break: bool) {
+        let materialized = self.sel_ranges();
+        for range in materialized {
+            if range.caret != range.anchor {
+                // Selection: delete the selection contents (upstream
+                // BackSpace clears the selection first).
+                let start = range.start().min(range.end());
+                let end = range.end().max(range.start());
+                if self.doc.delete_range(start..end).is_ok() {
+                    self.set_sel_raw(start, start);
+                }
+                continue;
+            }
+            if range.caret == 0 {
+                continue;
+            }
+            let prev = range.caret - 1;
+            let ch = self.doc.byte_at(prev);
+            let is_line_break = ch == b'\n' || ch == b'\r';
+            if is_line_break && !allow_line_break {
+                continue;
+            }
+            if self.doc.delete_range(prev..range.caret).is_ok() {
+                self.set_sel_raw(prev, prev);
+            }
+        }
+    }
+
+    /// Cuts the caret's whole line to the clipboard (upstream `LineCut`:
+    /// select the lines, cut, and leave the caret at the cut start).
+    fn line_cut(&mut self) {
+        let start_line = self.doc.line_from_position(self.sel_main_range().start());
+        let end_line = self.doc.line_from_position(self.sel_main_range().end());
+        let start = self.doc.line_start(start_line).unwrap_or(0);
+        let end = if end_line + 1 < self.doc.line_count() {
+            self.doc.line_start(end_line + 1).unwrap_or(self.doc.len())
+        } else {
+            self.doc.len()
+        };
+        let text = self.doc.slice_copy(start..end).unwrap_or_default();
+        self.clipboard = text;
+        if self.doc.delete_range(start..end).is_ok() {
+            self.set_sel_raw(start, start);
+        }
+    }
+
+    /// Copies the caret's whole line to the clipboard (upstream
+    /// `LineCopy`: the lines from the selection's start to its end line,
+    /// including the last terminator).
+    fn line_copy(&mut self) {
+        let start_line = self.doc.line_from_position(self.sel_main_range().start());
+        let end_line = self.doc.line_from_position(self.sel_main_range().end());
+        let start = self.doc.line_start(start_line).unwrap_or(0);
+        let end = if end_line + 1 < self.doc.line_count() {
+            self.doc.line_start(end_line + 1).unwrap_or(self.doc.len())
+        } else {
+            self.doc.len()
+        };
+        let text = self.doc.slice_copy(start..end).unwrap_or_default();
+        self.clipboard = text;
+    }
+
     /// Whether the main selection is empty.
     fn sel_is_empty(&self) -> bool {
         self.sel_ranges().iter().all(|r| r.is_empty())
@@ -1732,6 +1822,154 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Navigation and edit commands -----------------------------------------
+            PageUp => {
+                self.page_move(-1, false);
+                0
+            }
+            PageUpExtend => {
+                self.page_move(-1, true);
+                0
+            }
+            PageDown => {
+                self.page_move(1, false);
+                0
+            }
+            PageDownExtend => {
+                self.page_move(1, true);
+                0
+            }
+            PageUpRectExtend => {
+                self.page_move(-1, true);
+                0
+            }
+            PageDownRectExtend => {
+                self.page_move(1, true);
+                0
+            }
+            StutteredPageUp => {
+                self.page_move(-1, false);
+                0
+            }
+            StutteredPageUpExtend => {
+                self.page_move(-1, true);
+                0
+            }
+            StutteredPageDown => {
+                self.page_move(1, false);
+                0
+            }
+            StutteredPageDownExtend => {
+                self.page_move(1, true);
+                0
+            }
+            EditToggleOvertype => {
+                self.overtype = !self.overtype;
+                0
+            }
+            Cancel => {
+                // Upstream: drop additional selections, unselect.
+                let main = self.sel_main_range();
+                self.sel.set_ranges(vec![main]);
+                self.set_sel_raw(main.caret, main.caret);
+                0
+            }
+            DeleteBack => {
+                self.del_char_back(true);
+                0
+            }
+            DeleteBackNotLine => {
+                self.del_char_back(false);
+                0
+            }
+            FormFeed => {
+                let caret = self.clamp_pos(self.sel_main_range().caret as isize);
+                let sel_range = self.sel_main_range();
+                if sel_range.caret != sel_range.anchor {
+                    let _ = self.replace_selection(b"");
+                }
+                let _ = self.doc.insert_bytes(caret, b"\x0c");
+                self.set_sel_raw(caret + 1, caret + 1);
+                0
+            }
+            LineCut => {
+                self.line_cut();
+                0
+            }
+            LineCopy => {
+                self.line_copy();
+                0
+            }
+            HomeDisplay => {
+                self.move_all_carets(NavCommand::Home, false);
+                0
+            }
+            HomeDisplayExtend => {
+                self.move_all_carets(NavCommand::Home, true);
+                0
+            }
+            LineEndDisplay => {
+                self.move_all_carets(NavCommand::LineEnd, false);
+                0
+            }
+            LineEndDisplayExtend => {
+                self.move_all_carets(NavCommand::LineEnd, true);
+                0
+            }
+            VCHomeDisplay => {
+                self.move_all_carets(NavCommand::VCHome, false);
+                0
+            }
+            VCHomeDisplayExtend => {
+                self.move_all_carets(NavCommand::VCHome, true);
+                0
+            }
+            HomeWrap => {
+                self.move_all_carets(NavCommand::Home, false);
+                0
+            }
+            HomeWrapExtend => {
+                self.move_all_carets(NavCommand::Home, true);
+                0
+            }
+            LineEndWrap => {
+                self.move_all_carets(NavCommand::LineEnd, false);
+                0
+            }
+            LineEndWrapExtend => {
+                self.move_all_carets(NavCommand::LineEnd, true);
+                0
+            }
+            VCHomeWrap => {
+                self.move_all_carets(NavCommand::VCHome, false);
+                0
+            }
+            VCHomeWrapExtend => {
+                self.move_all_carets(NavCommand::VCHome, true);
+                0
+            }
+            VCHomeRectExtend => {
+                self.move_all_carets(NavCommand::VCHome, true);
+                0
+            }
+            VerticalCentreCaret => {
+                // No view to recentre: a no-op.
+                0
+            }
+            ScrollToStart => {
+                self.top_line = 0;
+                0
+            }
+            ScrollToEnd => {
+                self.top_line = (self.doc.line_count() as isize).saturating_sub(1);
+                0
+            }
+            MoveCaretInsideView => {
+                // No view: the caret is trivially inside.
+                0
+            }
+            GrabFocus => 0,
 
             // ---- Brace matching ------------------------------------------------------
             BraceMatch => self.doc.brace_match(wparam as isize, lparam, 0, false),

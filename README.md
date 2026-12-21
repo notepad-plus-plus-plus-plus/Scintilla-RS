@@ -214,6 +214,20 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Navigation and edit commands (35 messages): the page family
+  (`SCI_PAGEUP/PAGEDOWN` + Extend/RectExtend/Stuttered variants — one
+  line per step headless, `LinesToScroll` floors at 1),
+  `SCI_DELETEBACK`/`DELETEBACKNOTLINE` (upstream `DelCharBack`: deletes
+  the byte before the caret; the NotLine variant spares line breaks),
+  `SCI_EDITTOGGLEOVERTYPE`, `SCI_CANCEL` (drops additional selections and
+  unselects), `SCI_FORMFEED` (inserts `\x0c`), `SCI_LINECUT` /
+  `SCI_LINECOPY` (the whole lines under the selection, terminators
+  included), the display and wrap navigation families
+  (`SCI_HOMEDISPLAY`, `SCI_LINEENDDISPLAY`, `SCI_VCHOMEDISPLAY`, and the
+  `*WRAP` variants — document-line equivalents headless; VCHome keeps
+  upstream's two-stage press from the indent to column 0),
+  `SCI_SCROLLTOSTART`/`TOEND`, and the view no-ops
+  `SCI_VERTICALCENTRECARET`, `SCI_MOVECARETINSIDEVIEW`, `SCI_GRABFOCUS`.
 - Brace matching: `SCI_BRACEMATCH` (2353) / `SCI_BRACEMATCHNEXT` (2369)
   — a faithful port of upstream `Document::BraceMatch`: the depth walk
   moves in the direction implied by the brace itself, positions past the
