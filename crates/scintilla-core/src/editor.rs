@@ -1873,11 +1873,17 @@ impl Editor {
                 None => 0,
             },
             SetCodePage => {
-                // The engine is UTF-8-only; other code pages are rejected.
-                let _ = wparam;
-                0
+                // Upstream `Document::SetDBCSCodePage`: known pages are
+                // accepted and stored, unknown ones rejected (return
+                // 0). The engine stores validated UTF-8, so `SC_CP_UTF8`
+                // and 0 succeed; DBCS pages are refused.
+                if self.doc.set_code_page(wparam as i32) {
+                    1
+                } else {
+                    0
+                }
             }
-            GetCodePage => CP_UTF8 as isize,
+            GetCodePage => self.doc.code_page() as isize,
             SetTabWidth => {
                 self.tab_width = wparam;
                 0

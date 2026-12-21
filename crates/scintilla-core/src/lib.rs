@@ -21,6 +21,7 @@ pub mod charcase;
 pub mod charcategory;
 pub mod charcategorytables;
 pub mod charclass;
+pub mod dbcs;
 pub mod decorations;
 pub mod document;
 pub mod editor;

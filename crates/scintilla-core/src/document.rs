@@ -145,6 +145,10 @@ pub struct Document {
     eol_annotations: crate::perline::EolAnnotations,
     hidden_lines: std::collections::BTreeSet<usize>,
     margin_text: crate::margin_text::MarginTextStore,
+    /// `SCI_SETCODEPAGE` value (upstream `dbcsCodePage`): the engine
+    /// stores validated UTF-8, so 0 and `SC_CP_UTF8` are meaningful and
+    /// everything else is rejected at the message layer.
+    code_page: i32,
     /// Annotation display policy (upstream `AnnotationVisible`).
     annotation_visible: i32,
     /// Hidden-line touch events queued for the host (`SCN_NEEDSHOWN`).
@@ -179,6 +183,7 @@ impl Document {
     pub fn new() -> Self {
         Self {
             text: GapVec::new(),
+            code_page: crate::dbcs::CP_UTF8,
             styles: GapVec::new(),
             line_starts: vec![0],
             pending: Vec::new(),
@@ -313,6 +318,25 @@ impl Document {
     // ------------------------------------------------------------------
 
     /// The byte at `pos`, or `0` past the end (upstream `SCI_GETCHARAT`).
+    /// The document's code page (upstream `Document::dbcsCodePage`).
+    pub fn code_page(&self) -> i32 {
+        self.code_page
+    }
+
+    /// Sets the code page when the value is 0, `SC_CP_UTF8`, or a
+    /// known DBCS page (upstream accepts what its tables cover and
+    /// returns false otherwise; the engine is UTF-8-only, so only the
+    /// UTF-8 and 8-bit-Latin values are accepted).
+    pub fn set_code_page(&mut self, code_page: i32) -> bool {
+        match code_page {
+            0 | crate::dbcs::CP_UTF8 => {
+                self.code_page = code_page;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn byte_at(&self, pos: usize) -> u8 {
         self.text.get(pos).unwrap_or(0)
     }
@@ -450,30 +474,68 @@ impl Document {
         Ok(self.text.slice_copy(start..start + len))
     }
 
-    /// Previous character-boundary position before `pos`.
+    /// Previous character-boundary position before `pos` (upstream
+    /// `Document::NextPosition(pos, -1)`): step back one byte; a trail
+    /// byte inside a good UTF-8 sequence snaps back to the sequence
+    /// start, an isolated trail byte is its own single character.
     pub fn position_before(&self, pos: usize) -> usize {
-        let mut pos = pos.min(self.len());
+        // Upstream `NextPosition(pos, -1)`: positions at or beyond the
+        // length return the length without stepping (the early
+        // range check fires before the decrement); 0 stays 0.
         if pos == 0 {
             return 0;
         }
-        pos -= 1;
-        while pos > 0 && !self.is_char_boundary(pos) {
-            pos -= 1;
+        if pos.saturating_sub(1) >= self.len() {
+            return self.len();
+        }
+        let mut pos = pos - 1;
+        if self.code_page != 0 {
+            let ch = self.byte_at(pos);
+            if crate::dbcs::is_trail_pub(ch) {
+                // The window must span the whole candidate character:
+                // back to the possible lead, forward through the
+                // lead's trail bytes (upstream examines
+                // `start + width` bytes from the buffer).
+                let start_window = pos.saturating_sub(crate::dbcs::UTF8_MAX_BYTES);
+                let end_window = (pos + crate::dbcs::UTF8_MAX_BYTES).min(self.len());
+                let bytes = self.text.slice_copy(start_window..end_window);
+                if let Some((start, _)) = crate::dbcs::in_good_utf8_pub(&bytes, pos - start_window)
+                {
+                    pos = start_window + start;
+                }
+                // Else invalid UTF-8: the isolated trail byte at
+                // `pos` is a single character; position stays.
+            }
         }
         pos
     }
 
-    /// Next character-boundary position after `pos`.
+    /// Next character-boundary position after `pos` (upstream
+    /// `Document::NextPosition(pos, +1)`): ASCII and invalid lead
+    /// bytes advance 1; a well-formed multi-byte character advances
+    /// its full width.
     pub fn position_after(&self, pos: usize) -> usize {
-        let mut pos = pos.min(self.len());
-        if pos >= self.len() {
-            return self.len();
+        let len = self.len();
+        if pos >= len {
+            return len;
         }
-        pos += 1;
-        while pos < self.len() && !self.is_char_boundary(pos) {
-            pos += 1;
+        if pos.saturating_add(1) >= len {
+            return len;
         }
-        pos
+        if self.code_page != 0 {
+            let lead = self.byte_at(pos);
+            if crate::dbcs::is_lead_pub(lead) {
+                // Copy the candidate character (at most 4 bytes plus
+                // slack) and classify.
+                let window_end = (pos + 4).min(len);
+                let bytes = self.text.slice_copy(pos..window_end);
+                let (width, valid) = crate::dbcs::classify_pub(&bytes);
+                if valid {
+                    return pos + width;
+                }
+            }
+        }
+        pos + 1
     }
 
     // ------------------------------------------------------------------

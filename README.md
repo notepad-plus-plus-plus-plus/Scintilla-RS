@@ -214,6 +214,18 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Multi-byte code-page model (upstream `UniConversion.cxx` /
+  `Document.cxx`): a new `dbcs` module ports `UTF8Classify` exactly —
+  byte widths from the lead-byte table, overlong/surrogate/
+  beyond-U+10FFFF rejected at width 1, the U+FFFE/U+FFFF/U+FDD0..FDEF
+  non-characters keeping their full width but flagged invalid — plus
+  `InGoodUTF8` and `MovePositionOutsideChar` (trail-byte snapping in
+  both directions, CRLF fusing). `Document::position_before`/`after`
+  now follow upstream `NextPosition` faithfully: `before` uses the
+  early range check (a position at or beyond the length returns the
+  length), `after` advances a well-formed character's full width,
+  and `SCI_SETCODEPAGE` stores the page (UTF-8 and 0 accepted, DBCS
+  pages refused while the engine stores validated UTF-8).
 - Call-tip engine contract (upstream `CallTip.cxx`): `SCI_CALLTIPSHOW`
   resets the highlight range (a new tip never inherits the previous
   tip's highlight) exactly like upstream `CallTipStart`, and
