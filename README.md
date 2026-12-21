@@ -214,6 +214,20 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Miscellaneous state: `SCI_SET/GETFOCUS`, `SCI_USEPOPUP`,
+  `SCI_SET/GETCURSOR`, `SCI_SET/GETCONTROLCHARSYMBOL`,
+  `SCI_SET/GETIMEINTERACTION`, `SCI_SET/GETPOSITIONCACHE`,
+  `SCI_SET/GETACCESSIBILITY`, `SCI_SET/GETCOMMANDEVENTS` (on by
+  default), `SCI_SET/GETUNDOSELECTIONHISTORY` (on by default),
+  `SCI_SET/GETLAYOUTTHREADS` (1 default), `SCI_SET/GETSCALETECHNIQUE`,
+  `SCI_GETFONTQUALITY`, `SCI_SCROLLVERTICAL` (top line move),
+  `SCI_SUPPORTSFEATURE` (0 headless), `SCI_START/STOPRECORD` (recorder
+  state), and the UTF-16 line character index:
+  `SCI_GETLINECHARACTERINDEX` reports the UTF-16 index active,
+  `SCI_LINEFROMINDEXPOSITION` / `SCI_INDEXPOSITIONFROMLINE` map
+  between UTF-16 offsets and lines over the existing `count_utf16`
+  machinery (type 0 delegates to byte positions), with
+  allocate/release as documented no-ops (computed on demand).
 - Tab stops, RGBA images, margins, scrollbars: per-line explicit tab
   stops (`SCI_CLEARTABSTOPS` / `SCI_ADDTABSTOP` / `SCI_GETNEXTTABSTOP`,
   a new `tabstops.rs` store that follows line shifts), the RGBA image

@@ -251,6 +251,30 @@ pub struct Editor {
     v_scrollbar: bool,
     /// `SCI_SETMARGINOPTIONS` (`MarginOption` bits).
     margin_options: i32,
+    /// `SCI_SETFOCUS` state.
+    has_focus: bool,
+    /// `SCI_SETCURSOR` (`CursorShape`).
+    cursor_shape: i32,
+    /// `SCI_SETCONTROLCHARSYMBOL` (0 = the built-in pictures).
+    control_char_symbol: i32,
+    /// `SCI_SETIMEINTERACTION`.
+    ime_interaction: i32,
+    /// `SCI_SETPOSITIONCACHE` (layout cache size).
+    position_cache: i32,
+    /// `SCI_SETACCESSIBILITY` (`Accessibility`).
+    accessibility: i32,
+    /// `SCI_SETCOMMANDEVENTS` (SCN_COMMAND notifications on/off).
+    command_events: bool,
+    /// `SCI_SETUNDOSELECTIONHISTORY` (selection history in undo).
+    undo_selection_history: bool,
+    /// `SCI_SETLAYOUTTHREADS` (parallel layout threads).
+    layout_threads: i32,
+    /// `SCI_SETSCALETECHNIQUE`.
+    scale_technique: i32,
+    /// `SCI_USEPOPUP` (`PopUp` bits).
+    use_popup: i32,
+    /// `SCI_STARTRECORD`/`STOPRECORD` macro recorder state.
+    recording: bool,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -422,6 +446,18 @@ impl Editor {
             h_scrollbar: true,
             v_scrollbar: true,
             margin_options: 0,
+            has_focus: false,
+            cursor_shape: -1,
+            control_char_symbol: 0,
+            ime_interaction: 0,
+            position_cache: 0,
+            accessibility: 0,
+            command_events: true,
+            undo_selection_history: true,
+            layout_threads: 1,
+            scale_technique: 0,
+            use_popup: 1,
+            recording: false,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1867,6 +1903,95 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Miscellaneous state ---------------------------------------------------
+            SetFocus => {
+                self.has_focus = wparam != 0;
+                0
+            }
+            GetFocus => self.has_focus as isize,
+            UsePopUp => {
+                self.use_popup = wparam as i32;
+                0
+            }
+            SetCursor => {
+                self.cursor_shape = wparam as i32;
+                0
+            }
+            GetCursor => self.cursor_shape as isize,
+            SetControlCharSymbol => {
+                self.control_char_symbol = wparam as i32;
+                0
+            }
+            GetControlCharSymbol => self.control_char_symbol as isize,
+            GetIMEInteraction => self.ime_interaction as isize,
+            SetIMEInteraction => {
+                self.ime_interaction = wparam as i32;
+                0
+            }
+            GetFontQuality => 0,
+            SetPositionCache => {
+                self.position_cache = wparam as i32;
+                0
+            }
+            GetPositionCache => self.position_cache as isize,
+            SetAccessibility => {
+                self.accessibility = wparam as i32;
+                0
+            }
+            GetAccessibility => self.accessibility as isize,
+            GetLineCharacterIndex => self.doc.line_character_index() as isize,
+            AllocateLineCharacterIndex | ReleaseLineCharacterIndex => {
+                // The UTF-16 index is computed on demand: nothing to
+                // allocate or release.
+                0
+            }
+            LineFromIndexPosition => {
+                self.doc.line_from_position_index(wparam, lparam as u32) as isize
+            }
+            IndexPositionFromLine => self.doc.index_line_start(wparam, lparam as u32) as isize,
+            SetCommandEvents => {
+                self.command_events = wparam != 0;
+                0
+            }
+            GetCommandEvents => self.command_events as isize,
+            SupportsFeature => {
+                // Upstream Supports(): the headless engine implements
+                // none of the optional platform features (line-undo-
+                // operations needs the full container API,
+                // virtual-space-availability is on by default).
+                let _ = wparam;
+                0
+            }
+            SetUndoSelectionHistory => {
+                self.undo_selection_history = wparam != 0;
+                0
+            }
+            GetUndoSelectionHistory => self.undo_selection_history as isize,
+            SetLayoutThreads => {
+                self.layout_threads = wparam as i32;
+                0
+            }
+            GetLayoutThreads => self.layout_threads as isize,
+            ScrollVertical => {
+                // Upstream: scroll to the line after wrap-aware
+                // conversion; headless, the top line moves directly.
+                self.top_line = wparam as isize;
+                0
+            }
+            SetScaleTechnique => {
+                self.scale_technique = wparam as i32;
+                0
+            }
+            GetScaleTechnique => self.scale_technique as isize,
+            StartRecord => {
+                self.recording = true;
+                0
+            }
+            StopRecord => {
+                self.recording = false;
+                0
             }
 
             // ---- Tab stops, RGBA images, margins, scrollbars --------------------------

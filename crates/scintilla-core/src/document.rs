@@ -1747,6 +1747,48 @@ impl Document {
         1
     }
 
+    /// The active line-character index types (`SCI_GETLINECHARACTERINDEX`).
+    /// The headless engine computes UTF-16 counts on demand, so the
+    /// UTF-16 index (bit 1) always reports active.
+    pub fn line_character_index(&self) -> u32 {
+        2 // LineCharacterIndexType::Utf16
+    }
+
+    /// `SCI_LINEFROMINDEXPOSITION`: the line containing UTF-16 offset
+    /// `pos` (`LineCharacterIndexType::Utf16`).
+    pub fn line_from_position_index(&self, pos: usize, index_type: u32) -> usize {
+        if index_type & 2 == 0 {
+            return self.line_from_position(pos);
+        }
+        let mut remaining = pos;
+        for line in 0..self.line_count() {
+            let start = self.line_start(line).unwrap_or(0);
+            let end = self.line_end_position(line).unwrap_or(start);
+            let units = self.count_utf16(start, end);
+            if remaining < units {
+                return line;
+            }
+            remaining -= units;
+        }
+        self.line_count().saturating_sub(1)
+    }
+
+    /// `SCI_INDEXPOSITIONFROMLINE`: the UTF-16 offset where `line`
+    /// starts (`LineCharacterIndexType::Utf16`).
+    pub fn index_line_start(&self, line: usize, index_type: u32) -> usize {
+        if index_type & 2 == 0 {
+            return self.line_start(line).unwrap_or(0);
+        }
+        let target = line.min(self.line_count().saturating_sub(1));
+        let mut units = 0;
+        for l in 0..target {
+            let start = self.line_start(l).unwrap_or(0);
+            let end = self.line_end_position(l).unwrap_or(start);
+            units += self.count_utf16(start, end);
+        }
+        units
+    }
+
     /// Upstream `BraceOpposite` (the pairs table).
     fn brace_opposite(ch: u8) -> u8 {
         match ch {
