@@ -214,6 +214,18 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Macro recording: `SCI_STARTRECORD`/`SCI_STOPRECORD` now emit real
+  `SCN_MACRORECORD` (2009) steps through upstream's
+  `Editor::NotifyMacroRecord` allow-list (111 messages, parsed from the
+  upstream switch rather than hand-copied): editing, clipboard,
+  movement, and the scroll-by-line commands record with their exact
+  wParam/lParam; text-taking messages carry their string parameter
+  (`AddText`/`AppendText` by length, `ReplaceSel`/`InsertText`
+  NUL-terminated); `SCI_NEWLINE` is filtered and re-recorded as
+  `SCI_REPLACESEL` with the line terminator, exactly like upstream's
+  char-insert path; anything outside the list (display state like
+  `SCI_SETXCARETPOLICY`) is dropped. Hosts drain steps via
+  `Editor::take_macro_records()`.
 - Character-based word edges: `SCI_ISRANGEWORD` now runs upstream's
   `Document::IsWordAt` — `IsWordStartAt`/`IsWordEndAt` word-edge
   checks over the four classes (word, space, new-line, punctuation),

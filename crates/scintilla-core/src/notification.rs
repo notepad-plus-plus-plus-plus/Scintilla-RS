@@ -41,6 +41,29 @@ pub mod autoc_codes {
     pub const AUTOCSELECTIONCHANGE: i32 = 2032;
 }
 
+/// `SCN_MACRORECORD` (2009).
+pub const MACRORECORD: i32 = 2009;
+
+/// One recorded macro step (upstream `SCN_MACRORECORD`: a message and
+/// its parameters, emitted for each allow-listed message the host
+/// sends while `SCI_STARTRECORD` is active). The `text` field carries
+/// the string parameter for the text-taking messages (`AddText`,
+/// `InsertText`, `AppendText`, `ReplaceSel`); it is absent for pure
+/// command steps so a host replaying the macro re-sends the message
+/// with `wparam`/`lparam` as recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacroRecordNotification {
+    /// The recorded message number (`SCN_MACRORECORD`'s `message`).
+    pub message: u32,
+    /// `wParam` as recorded.
+    pub wparam: usize,
+    /// `lParam` as recorded (a byte length or position; string
+    /// parameters also land here through `text`).
+    pub lparam: isize,
+    /// The string parameter when the recorded message takes one.
+    pub text: Option<Vec<u8>>,
+}
+
 /// An AutoComplete-family notification (upstream the `SCN_AUTOC*` and
 /// `SCN_USERLISTSELECTION` variants of `SCNotification`).
 #[derive(Debug, Clone, PartialEq, Eq)]

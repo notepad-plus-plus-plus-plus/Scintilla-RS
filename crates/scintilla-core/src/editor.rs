@@ -285,6 +285,9 @@ pub struct Editor {
     use_popup: i32,
     /// `SCI_STARTRECORD`/`STOPRECORD` macro recorder state.
     recording: bool,
+    /// Queued `SCN_MACRORECORD` steps, drained by
+    /// `Editor::take_macro_records`.
+    macro_records: Vec<crate::notification::MacroRecordNotification>,
     /// Call tip state (upstream `CallTip`): active flag, start
     /// position, text, highlight range, colours, tab size, above flag.
     call_tip_active: bool,
@@ -519,6 +522,7 @@ impl Editor {
             ranges_final: false,
             notifications: Vec::new(),
             autoc_notifications: Vec::new(),
+            macro_records: Vec::new(),
         }
     }
 
@@ -527,6 +531,34 @@ impl Editor {
     pub fn take_notifications(&mut self) -> Vec<Modification> {
         std::mem::take(&mut self.notifications)
     }
+    /// Upstream `Editor::NotifyMacroRecord`: record one dispatched step
+    /// when the message is in the upstream allow-list. Display and
+    /// scrolling messages and `NewLine` are filtered out (`NewLine` is
+    /// re-recorded as `ReplaceSel` from the newline command itself,
+    /// exactly like upstream). Text-taking messages also carry their
+    /// string parameter through `text`.
+    fn record_step(&mut self, message: Message, wparam: usize, lparam: isize, io: &MessageIO<'_>) {
+        if !macro_recordable(message) {
+            return;
+        }
+        // Parameter conventions differ per message: ReplaceSel and
+        // InsertText take NUL-terminated text (InsertText's wparam is
+        // the position); AddText and AppendText take wparam length
+        // bytes with no terminator.
+        let text = match message {
+            Message::ReplaceSel | Message::InsertText => Some(nul_terminated_input(io).to_vec()),
+            Message::AddText | Message::AppendText => Some(sized_input(io, wparam).to_vec()),
+            _ => None,
+        };
+        self.macro_records
+            .push(crate::notification::MacroRecordNotification {
+                message: message.code(),
+                wparam,
+                lparam,
+                text,
+            });
+    }
+
     /// Drains queued `SCN_NEEDSHOWN` events: hidden lines that were touched
     /// by an edit (upstream `NotifyNeedShown`).
     pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
@@ -543,6 +575,20 @@ impl Editor {
     /// The queued notifications without draining them.
     pub fn notifications(&self) -> &[Modification] {
         &self.notifications
+    }
+
+    /// Drains the recorded macro steps emitted since the last call
+    /// (upstream `SCN_MACRORECORD`). Order is dispatch order; the
+    /// queue fills only between `SCI_STARTRECORD` and
+    /// `SCI_STOPRECORD`, and `NewLine` is re-recorded as
+    /// `SCI_REPLACESEL` exactly like upstream.
+    pub fn take_macro_records(&mut self) -> Vec<crate::notification::MacroRecordNotification> {
+        std::mem::take(&mut self.macro_records)
+    }
+
+    /// The queued macro steps without draining them.
+    pub fn macro_records(&self) -> &[crate::notification::MacroRecordNotification] {
+        &self.macro_records
     }
 
     pub fn document(&self) -> &Document {
@@ -1561,6 +1607,12 @@ impl Editor {
     ) -> isize {
         self.main_repositioned = false;
         self.ranges_final = false;
+        // Upstream `Editor::WndProc`: the optional macro recording
+        // hook runs before the message is executed, on the raw
+        // parameters (`SCN_MACRORECORD`).
+        if self.recording {
+            self.record_step(message, wparam, lparam, io);
+        }
         let result = self.send_inner(message, wparam, lparam, io);
         // Upstream `NotifyModified`: document edits move every selection
         // range by the `MoveForInsertDelete` rule. When the dispatched
@@ -4091,9 +4143,22 @@ impl Editor {
             }
             NewLine => {
                 // Upstream `Editor::NewLine`: clear the selection, then
-                // insert the line terminator at the caret.
+                // insert the line terminator at the caret. While
+                // recording, each terminator byte is re-recorded as
+                // `SCI_REPLACESEL` (upstream re-plays it through the
+                // char-insert path; a single ReplaceSel with the whole
+                // terminator reproduces the same document edit).
                 let eol = self.eol_bytes();
                 let _ = self.replace_selection(&eol);
+                if self.recording {
+                    self.macro_records
+                        .push(crate::notification::MacroRecordNotification {
+                            message: Message::ReplaceSel.code(),
+                            wparam: 0,
+                            lparam: 0,
+                            text: Some(eol.clone()),
+                        });
+                }
                 0
             }
             GetEdgeColumn => self.edge_column,
@@ -5515,4 +5580,125 @@ fn vchome_position(doc: &Document, pos: usize) -> usize {
         start_text += 1;
     }
     if pos == start_text { start } else { start_text }
+}
+
+/// Upstream `Editor::NotifyMacroRecord`: true when the message is
+/// recordable — the macro allow-list in the upstream switch. The
+/// display/scroll/cancel tail block and `default:` filter
+/// everything else out.
+fn macro_recordable(message: Message) -> bool {
+    use Message::*;
+    matches!(
+        message,
+        Cut | Copy
+            | Paste
+            | Clear
+            | ReplaceSel
+            | AddText
+            | InsertText
+            | AppendText
+            | ClearAll
+            | SelectAll
+            | GotoLine
+            | GotoPos
+            | SearchAnchor
+            | SearchNext
+            | SearchPrev
+            | LineDown
+            | LineDownExtend
+            | ParaDown
+            | ParaDownExtend
+            | LineUp
+            | LineUpExtend
+            | ParaUp
+            | ParaUpExtend
+            | CharLeft
+            | CharLeftExtend
+            | CharRight
+            | CharRightExtend
+            | WordLeft
+            | WordLeftExtend
+            | WordRight
+            | WordRightExtend
+            | WordPartLeft
+            | WordPartLeftExtend
+            | WordPartRight
+            | WordPartRightExtend
+            | WordLeftEnd
+            | WordLeftEndExtend
+            | WordRightEnd
+            | WordRightEndExtend
+            | Home
+            | HomeExtend
+            | LineEnd
+            | LineEndExtend
+            | HomeWrap
+            | HomeWrapExtend
+            | LineEndWrap
+            | LineEndWrapExtend
+            | DocumentStart
+            | DocumentStartExtend
+            | DocumentEnd
+            | DocumentEndExtend
+            | StutteredPageUp
+            | StutteredPageUpExtend
+            | StutteredPageDown
+            | StutteredPageDownExtend
+            | PageUp
+            | PageUpExtend
+            | PageDown
+            | PageDownExtend
+            | EditToggleOvertype
+            | Cancel
+            | DeleteBack
+            | Tab
+            | LineIndent
+            | BackTab
+            | LineDedent
+            | FormFeed
+            | VCHome
+            | VCHomeExtend
+            | VCHomeWrap
+            | VCHomeWrapExtend
+            | VCHomeDisplay
+            | VCHomeDisplayExtend
+            | DelWordLeft
+            | DelWordRight
+            | DelWordRightEnd
+            | DelLineLeft
+            | DelLineRight
+            | LineCopy
+            | LineCut
+            | LineDelete
+            | LineTranspose
+            | LineReverse
+            | LineDuplicate
+            | LowerCase
+            | UpperCase
+            | LineScrollDown
+            | LineScrollUp
+            | DeleteBackNotLine
+            | HomeDisplay
+            | HomeDisplayExtend
+            | LineEndDisplay
+            | LineEndDisplayExtend
+            | SetSelectionMode
+            | LineDownRectExtend
+            | LineUpRectExtend
+            | CharLeftRectExtend
+            | CharRightRectExtend
+            | HomeRectExtend
+            | VCHomeRectExtend
+            | LineEndRectExtend
+            | PageUpRectExtend
+            | PageDownRectExtend
+            | SelectionDuplicate
+            | CopyAllowLine
+            | CutAllowLine
+            | VerticalCentreCaret
+            | MoveSelectedLinesUp
+            | MoveSelectedLinesDown
+            | ScrollToStart
+            | ScrollToEnd
+    )
 }

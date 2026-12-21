@@ -45,7 +45,9 @@ pub use decorations::{Decorations, INDICATOR_IME, INDICATOR_MAX, IndicatorAttrib
 pub use document::{Document, EolMode, Error};
 pub use editor::{CP_UTF8, Editor, MessageIO};
 pub use messages::Message;
-pub use notification::{Modification, modification_flags};
+pub use notification::{
+    AutoCNotification, MacroRecordNotification, Modification, autoc_codes, modification_flags,
+};
 pub use perline::{
     FOLD_LEVEL_BASE, FOLD_LEVEL_HEADER_FLAG, FOLD_LEVEL_NUMBER_MASK, FOLD_LEVEL_WHITE_FLAG,
     FoldExpanded, FoldLevels, LineMarkers, LineStates, MARKER_MAX,
