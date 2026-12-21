@@ -214,6 +214,22 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Marker appearance extras and character representations: the marker
+  table gains `SCI_MARKERSETBACKSELECTED`, the translucent colour setters
+  (`SCI_MARKERSETFORE/BACK/BACKSELECTEDTRANSLUCENT`),
+  `SCI_MARKERSETSTROKEWIDTH`, `SCI_MARKERSETALPHA` (`SC_ALPHA_NOALPHA`
+  resets to opaque + base layer), `SCI_MARKERGET/SETLAYER`,
+  `SCI_MARKERDEFINEPIXMAP` (XPM bytes), and `SCI_MARKERENABLEHIGHLIGHT`
+  (applies to every marker like upstream). Indicators gain
+  `SCI_INDICSET/GETSTROKEWIDTH` (default 100 = 1px). A new
+  `representation.rs` implements the `SCI_SETREPRESENTATION` family over
+  a keyed map: `SCI_SET/GETREPRESENTATION` (both strings travel in the
+  input buffer separated by a NUL, `StringResult` convention for the
+  getter), `SCI_CLEARREPRESENTATION`, `SCI_CLEARALLREPRESENTATIONS`,
+  `SCI_SET/GETREPRESENTATIONAPPEARANCE` (unset reports 0), and
+  `SCI_SET/GETREPRESENTATIONCOLOUR` (unset reports -1). Also removed two
+  invented `SCI_SET/GETCARETBLINK` messages that upstream does not
+  define (their numbers belong to the representation messages).
 - Autocomplete options: `SCI_AUTOCSETSTYLE` (default `STYLE_DEFAULT`
   33) /`GETSTYLE`, `SCI_AUTOCSET/GETOPTIONS` (`SC_AUTOC_*` bits),
   `SCI_AUTOCSET/GETDROPRESTOFWORD`, `SCI_REGISTERIMAGE` (XPM bytes by

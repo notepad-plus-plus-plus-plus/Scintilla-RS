@@ -63,10 +63,6 @@ fn caret_colour_period_width_style() {
     assert_eq!(send(&mut ed, 2513, 0, 0), 2);
     send(&mut ed, 2512, 0x1000, 0); // invalid: falls back to Line
     assert_eq!(send(&mut ed, 2513, 0, 0), 1);
-    // Blink flag.
-    assert_eq!(send(&mut ed, 2767, 0, 0), 1, "blinking on by default");
-    send(&mut ed, 2766, 0, 0);
-    assert_eq!(send(&mut ed, 2767, 0, 0), 0);
 }
 
 #[test]

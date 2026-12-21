@@ -155,8 +155,6 @@ pub struct Editor {
     caret_width: i32,
     /// `SCI_SETCARETSTYLE` value (`CaretStyle` bits; invalid -> Line).
     caret_style: i32,
-    /// `SCI_SETCARETBLINK` flag.
-    caret_blink: bool,
     /// `SCI_SETVIEWWS` value (`WhiteSpace`: invisible/visiblealways/
     /// visibleafterindentation/onlyindentation).
     view_ws: i32,
@@ -185,6 +183,8 @@ pub struct Editor {
     phases_draw: i32,
     /// `SCI_SETFONTQUALITY` bits stored in `extraFontFlag`.
     font_quality: i32,
+    /// Character representations (`SCI_SETREPRESENTATION` family).
+    representations: crate::representation::Representations,
     /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
     /// to the OS clipboard if it wants shared state.
     clipboard: Vec<u8>,
@@ -267,7 +267,6 @@ impl Editor {
             caret_sticky: 0,
             caret_width: 1,
             caret_style: 1,
-            caret_blink: true,
             view_ws: 0,
             whitespace_size: 0,
             view_eol: false,
@@ -281,6 +280,7 @@ impl Editor {
             technology: 0,
             phases_draw: 1,
             font_quality: 0,
+            representations: crate::representation::Representations::default(),
             clipboard: Vec::new(),
             paste_convert_endings: true,
             copy_separator: Vec::new(),
@@ -834,6 +834,11 @@ impl Editor {
         self.sel.set_ranges(new_ranges);
         self.main_repositioned = true;
         self.automatic_fold_show();
+    }
+
+    /// A `Layer` value from lParam for the marker-layer arms.
+    fn marker_layer(lparam: isize) -> i32 {
+        lparam as i32
     }
 
     /// Whether the main selection is empty.
@@ -1621,6 +1626,121 @@ impl Editor {
                 }
             }
 
+            // ---- Marker extras and representations ------------------------------
+            MarkerSetBackSelected => {
+                self.marker_defs.get_mut(wparam).back_selected = lparam as u32;
+                0
+            }
+            MarkerEnableHighlight => {
+                let highlight = wparam != 0;
+                for marker in 0..=crate::perline::MARKER_MAX as usize {
+                    self.marker_defs.get_mut(marker).highlight = highlight;
+                }
+                0
+            }
+            MarkerSetForeTranslucent => {
+                self.marker_defs.get_mut(wparam).fore = lparam as u32;
+                0
+            }
+            MarkerSetBackTranslucent => {
+                self.marker_defs.get_mut(wparam).back = lparam as u32;
+                0
+            }
+            MarkerSetBackSelectedTranslucent => {
+                self.marker_defs.get_mut(wparam).back_selected = lparam as u32;
+                0
+            }
+            MarkerSetStrokeWidth => {
+                self.marker_defs.get_mut(wparam).stroke_width = lparam as i32;
+                0
+            }
+            MarkerSetAlpha => {
+                let marker = self.marker_defs.get_mut(wparam);
+                if lparam == 256 {
+                    // SC_ALPHA_NOALPHA: opaque + base layer, like upstream.
+                    marker.alpha = 256;
+                    marker.layer = 0;
+                } else {
+                    marker.alpha = lparam as i32;
+                }
+                0
+            }
+            MarkerGetLayer => self.marker_defs.get(wparam).layer as isize,
+            MarkerSetLayer => {
+                self.marker_defs.get_mut(wparam).layer = Self::marker_layer(lparam);
+                0
+            }
+            MarkerDefinePixmap => {
+                // The input buffer holds the XPM text.
+                self.marker_defs.get_mut(wparam).pixmap = io.input.to_vec();
+                0
+            }
+            IndicSetStrokeWidth => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.stroke_width = lparam as i32);
+                0
+            }
+            IndicGetStrokeWidth => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(100, |a| a.stroke_width) as isize,
+            SetRepresentation => {
+                // Upstream takes both strings as pointers; here the input
+                // buffer carries `encoded\0representation\0` with both
+                // trailing NULs stripped like upstream C strings.
+                let raw = io.input;
+                if let Some(pos) = raw.iter().position(|&b| b == 0) {
+                    let (encoded, rest) = raw.split_at(pos);
+                    let mut value = rest.get(1..).unwrap_or(&[]);
+                    if value.last() == Some(&0) {
+                        value = &value[..value.len() - 1];
+                    }
+                    self.representations.set(encoded, value);
+                }
+                0
+            }
+            GetRepresentation => {
+                let encoded = nul_terminated_input(io);
+                match self.representations.get(encoded) {
+                    Some(repr) if !io.output.is_empty() => {
+                        io.write_output(&repr.string_rep) as isize
+                    }
+                    Some(repr) => repr.string_rep.len() as isize,
+                    None => 0,
+                }
+            }
+            ClearRepresentation => {
+                let encoded = nul_terminated_input(io);
+                self.representations.clear(encoded);
+                0
+            }
+            ClearAllRepresentations => {
+                self.representations.clear_all();
+                0
+            }
+            SetRepresentationAppearance => {
+                let encoded = nul_terminated_input(io);
+                self.representations.set_appearance(encoded, lparam as i32);
+                0
+            }
+            GetRepresentationAppearance => {
+                let encoded = nul_terminated_input(io);
+                self.representations
+                    .get(encoded)
+                    .map_or(0, |r| r.appearance as isize)
+            }
+            SetRepresentationColour => {
+                let encoded = nul_terminated_input(io);
+                self.representations.set_colour(encoded, lparam as u32);
+                0
+            }
+            GetRepresentationColour => {
+                let encoded = nul_terminated_input(io);
+                self.representations
+                    .get(encoded)
+                    .map_or(-1, |r| r.colour as isize)
+            }
+
             // ---- Autocomplete options -------------------------------------------
             AutoCSetStyle => {
                 self.autoc.style = wparam as i32;
@@ -1912,12 +2032,6 @@ impl Editor {
                 };
                 0
             }
-            GetCaretBlink => self.caret_blink as isize,
-            SetCaretBlink => {
-                self.caret_blink = wparam != 0;
-                0
-            }
-
             // ---- Key bindings -----------------------------------------------
             AssignCmdKey => {
                 let pair = KeyMap::split_wparam(wparam);

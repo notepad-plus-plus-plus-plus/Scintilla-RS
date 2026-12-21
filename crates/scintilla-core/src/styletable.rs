@@ -198,6 +198,19 @@ pub struct MarkerDefinition {
     pub fore: u32,
     /// Background colour as `0xRRGGBB`.
     pub back: u32,
+    /// Selected-state background (`SCI_MARKERSETBACKSELECTED`).
+    pub back_selected: u32,
+    /// Stroke width fraction (`SCI_MARKERSETSTROKEWIDTH`, 100 = 1px).
+    pub stroke_width: i32,
+    /// `SC_ALPHA_*` value (`SCI_MARKERSETALPHA`; NoAlpha resets to
+    /// opaque + base layer like upstream).
+    pub alpha: i32,
+    /// `Layer` value (`SCI_MARKERSETLAYER`).
+    pub layer: i32,
+    /// `SCI_MARKERENABLEHIGHLIGHT` flag (enabled by default upstream).
+    pub highlight: bool,
+    /// XPM image bytes for `SCI_MARKERDEFINEPIXMAP`.
+    pub pixmap: Vec<u8>,
 }
 
 impl Default for MarkerDefinition {
@@ -207,6 +220,12 @@ impl Default for MarkerDefinition {
             symbol: 2,
             fore: 0,
             back: 0xFF_FF_FF,
+            back_selected: 0,
+            stroke_width: 100,
+            alpha: 256,
+            layer: 0,
+            highlight: true,
+            pixmap: Vec::new(),
         }
     }
 }

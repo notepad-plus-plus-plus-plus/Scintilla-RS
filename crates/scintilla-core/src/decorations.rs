@@ -19,7 +19,7 @@ pub const INDICATOR_MAX: usize = 43;
 
 /// Host-visible attributes of one indicator (upstream `Indicator` in
 /// `Indicator.h` / `ViewStyle`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IndicatorAttributes {
     /// `IndicatorStyle` value (upstream default `Plain`).
     pub style: i32,
@@ -33,8 +33,24 @@ pub struct IndicatorAttributes {
     pub hover_fore: u32,
     /// `SCI_INDICSETFLAGS` bits (squash/outline behaviour for the view).
     pub flags: i32,
+    /// Stroke width fraction (`SCI_INDICSETSTROKEWIDTH`; 100 = 1px).
+    pub stroke_width: i32,
 }
 
+impl Default for IndicatorAttributes {
+    fn default() -> Self {
+        Self {
+            style: 0,
+            fore: 0,
+            under: false,
+            hover_style: 0,
+            hover_fore: 0,
+            flags: 0,
+            // Upstream defaults the stroke width to 100 (1 pixel).
+            stroke_width: 100,
+        }
+    }
+}
 #[derive(Debug, Default)]
 pub struct Decorations {
     current_indicator: usize,

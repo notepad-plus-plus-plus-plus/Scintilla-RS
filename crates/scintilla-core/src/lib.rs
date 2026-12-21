@@ -25,6 +25,7 @@ pub mod keymap;
 pub mod messages;
 pub mod notification;
 pub mod perline;
+pub mod representation;
 pub mod runstyles;
 pub mod search;
 pub mod selection;
