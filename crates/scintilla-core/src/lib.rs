@@ -20,6 +20,7 @@ pub mod decorations;
 pub mod document;
 pub mod editor;
 pub mod gapvec;
+pub mod keymap;
 pub mod messages;
 pub mod notification;
 pub mod perline;

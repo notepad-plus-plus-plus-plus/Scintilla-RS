@@ -7,6 +7,7 @@
 
 use crate::autoc::AutoComplete;
 use crate::document::{Document, EolMode, Error as DocError};
+use crate::keymap::KeyMap;
 use crate::messages::Message;
 use crate::notification::{AutoCNotification, autoc_codes};
 use crate::notification::{Modification, modification_flags};
@@ -120,6 +121,8 @@ pub struct Editor {
     margins: MarginTable,
     /// Marker definitions (32, upstream `MARKER_MAX` + 1).
     marker_defs: MarkerTable,
+    /// The key-to-command map (`SCI_ASSIGNCMDKEY` family).
+    keymap: KeyMap,
     /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
     /// to the OS clipboard if it wants shared state.
     clipboard: Vec<u8>,
@@ -188,6 +191,7 @@ impl Editor {
             styles: StyleTable::default(),
             margins: MarginTable::default(),
             marker_defs: MarkerTable::default(),
+            keymap: KeyMap::new(),
             clipboard: Vec::new(),
             paste_convert_endings: true,
             copy_separator: Vec::new(),
@@ -1526,6 +1530,27 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Key bindings -----------------------------------------------
+            AssignCmdKey => {
+                let pair = KeyMap::split_wparam(wparam);
+                self.keymap.assign(
+                    pair,
+                    crate::messages::Message::from_code(lparam as u32)
+                        .unwrap_or(crate::messages::Message::Null),
+                );
+                0
+            }
+            ClearCmdKey => {
+                // Upstream clears by assigning Message::Null.
+                let pair = KeyMap::split_wparam(wparam);
+                self.keymap.assign(pair, Message::Null);
+                0
+            }
+            ClearAllCmdKeys => {
+                self.keymap.clear();
+                0
             }
 
             // ---- Undo action inspection -----------------------------------
@@ -3013,6 +3038,7 @@ impl Editor {
                 self.doc.end_undo_action();
                 0
             }
+            Null => 0,
         }
     }
 }

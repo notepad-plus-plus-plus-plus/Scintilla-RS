@@ -14,6 +14,7 @@
 #[repr(u32)]
 #[non_exhaustive]
 pub enum Message {
+    Null = 0,
     AddText = 2001,
     InsertText = 2003,
     ClearAll = 2004,
@@ -159,6 +160,11 @@ pub enum Message {
     GetCopySeparator = 2812,
     SetPasteConvertEndings = 2467,
     GetPasteConvertEndings = 2468,
+    // ---- Key bindings -------------------------------------------------------
+    AssignCmdKey = 2070,
+    ClearCmdKey = 2071,
+    ClearAllCmdKeys = 2072,
+
     // ---- Undo action inspection --------------------------------------------
     GetUndoSequence = 2799,
     GetUndoActions = 2790,
@@ -630,6 +636,9 @@ impl Message {
         Message::GetCopySeparator,
         Message::SetPasteConvertEndings,
         Message::GetPasteConvertEndings,
+        Message::AssignCmdKey,
+        Message::ClearCmdKey,
+        Message::ClearAllCmdKeys,
         Message::GetUndoSequence,
         Message::GetUndoActions,
         Message::SetUndoSavePoint,
@@ -1012,6 +1021,7 @@ impl Message {
             Self::LineLength => "SCI_LINELENGTH",
             Self::SearchNext => "SCI_SEARCHNEXT",
             Self::SearchPrev => "SCI_SEARCHPREV",
+            Self::Null => "SCI_NULL",
             Self::SetIndent => "SCI_SETINDENT",
             Self::GetIndent => "SCI_GETINDENT",
             Self::SetUseTabs => "SCI_SETUSETABS",
@@ -1052,6 +1062,9 @@ impl Message {
             Self::GetCopySeparator => "SCI_GETCOPYSEPARATOR",
             Self::SetPasteConvertEndings => "SCI_SETPASTECONVERTENDINGS",
             Self::GetPasteConvertEndings => "SCI_GETPASTECONVERTENDINGS",
+            Self::AssignCmdKey => "SCI_ASSIGNCMDKEY",
+            Self::ClearCmdKey => "SCI_CLEARCMDKEY",
+            Self::ClearAllCmdKeys => "SCI_CLEARALLCMDKEYS",
             Self::GetUndoSequence => "SCI_GETUNDOSEQUENCE",
             Self::GetUndoActions => "SCI_GETUNDOACTIONS",
             Self::SetUndoSavePoint => "SCI_SETUNDOSAVEPOINT",
