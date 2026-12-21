@@ -221,6 +221,13 @@ pub struct MarkerDefinition {
     pub layer: i32,
     /// `SCI_MARKERENABLEHIGHLIGHT` flag (enabled by default upstream).
     pub highlight: bool,
+    /// RGBA image pixel bytes (`SCI_MARKERDEFINERGBAIMAGE`,
+    /// `SCI_REGISTERRGBAIMAGE`) with the declared width/height.
+    pub rgba_image: Vec<u8>,
+    /// RGBA image width in pixels (set via `SCI_RGBAIMAGESETWIDTH`).
+    pub rgba_width: i32,
+    /// RGBA image height in pixels.
+    pub rgba_height: i32,
     /// XPM image bytes for `SCI_MARKERDEFINEPIXMAP`.
     pub pixmap: Vec<u8>,
 }
@@ -237,6 +244,9 @@ impl Default for MarkerDefinition {
             alpha: 256,
             layer: 0,
             highlight: true,
+            rgba_image: Vec::new(),
+            rgba_width: 0,
+            rgba_height: 0,
             pixmap: Vec::new(),
         }
     }

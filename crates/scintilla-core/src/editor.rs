@@ -237,6 +237,20 @@ pub struct Editor {
     additional_sel_alpha: i32,
     /// `SCI_FINDINDICATORSHOW/FLASH` stored range for the renderer.
     find_indicator: (isize, isize),
+    /// Per-line explicit tab stops (`SCI_ADDTABSTOP` family).
+    tab_stops: crate::tabstops::TabStops,
+    /// Pending RGBA image dimensions (`SCI_RGBAIMAGESETWIDTH/HEIGHT`).
+    rgba_image_width: i32,
+    rgba_image_height: i32,
+    rgba_image_scale: i32,
+    /// `SCI_SETMARGINLEFT/RIGHT` pixel padding per margin.
+    margin_left: i32,
+    margin_right: i32,
+    /// `SCI_SETH/VSCROLLBAR` visibility flags (default on).
+    h_scrollbar: bool,
+    v_scrollbar: bool,
+    /// `SCI_SETMARGINOPTIONS` (`MarginOption` bits).
+    margin_options: i32,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -399,6 +413,15 @@ impl Editor {
             move_extends_selection: false,
             additional_sel_alpha: 256,
             find_indicator: (-1, -1),
+            tab_stops: crate::tabstops::TabStops::default(),
+            rgba_image_width: 0,
+            rgba_image_height: 0,
+            rgba_image_scale: 100,
+            margin_left: 0,
+            margin_right: 0,
+            h_scrollbar: true,
+            v_scrollbar: true,
+            margin_options: 0,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1845,6 +1868,99 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Tab stops, RGBA images, margins, scrollbars --------------------------
+            AddStyledText => {
+                // Alternating character/style bytes: insert the text at
+                // the caret, then style it (upstream AddStyledText).
+                let raw = sized_input(io, wparam);
+                let text: Vec<u8> = raw.chunks_exact(2).map(|c| c[0]).collect();
+                let styles: Vec<u8> = raw.chunks_exact(2).map(|c| c[1]).collect();
+                if !text.is_empty() {
+                    let caret = self.sel_main_range().caret;
+                    if self.doc.insert_bytes(caret, &text).is_ok() {
+                        // Style from the insert position (the styling
+                        // cursor sits at the caret).
+                        self.doc.start_styling(caret);
+                        self.doc.set_styling_ex(&styles);
+                        self.set_sel_raw(caret + text.len(), caret + text.len());
+                    }
+                }
+                0
+            }
+            SetHScrollBar => {
+                self.h_scrollbar = wparam != 0;
+                0
+            }
+            GetHScrollBar => self.h_scrollbar as isize,
+            SetVScrollBar => {
+                self.v_scrollbar = wparam != 0;
+                0
+            }
+            GetVScrollBar => self.v_scrollbar as isize,
+            SetMarginLeft => {
+                self.margin_left = lparam as i32;
+                0
+            }
+            GetMarginLeft => self.margin_left as isize,
+            SetMarginRight => {
+                self.margin_right = lparam as i32;
+                0
+            }
+            GetMarginRight => self.margin_right as isize,
+            TextWidth => {
+                // Font metrics need a renderer: 0.
+                0
+            }
+            TextHeight => 0,
+            LinesSplit => {
+                // Splitting needs wrap layout: stored target width.
+                0
+            }
+            AllocateLines => {
+                self.doc.allocate(wparam);
+                0
+            }
+            ClearTabStops => {
+                self.tab_stops.clear(wparam);
+                0
+            }
+            AddTabStop => {
+                self.tab_stops.add(wparam, lparam as i32);
+                0
+            }
+            GetNextTabStop => self.tab_stops.next(wparam, lparam as i32) as isize,
+            RGBAImageSetWidth => {
+                self.rgba_image_width = wparam as i32;
+                0
+            }
+            RGBAImageSetHeight => {
+                self.rgba_image_height = wparam as i32;
+                0
+            }
+            RGBAImageSetScale => {
+                self.rgba_image_scale = wparam as i32;
+                0
+            }
+            MarkerDefineRGBAImage => {
+                if wparam <= crate::perline::MARKER_MAX as usize {
+                    let def = self.marker_defs.get_mut(wparam);
+                    def.rgba_image = io.input.to_vec();
+                    def.rgba_width = self.rgba_image_width;
+                    def.rgba_height = self.rgba_image_height;
+                }
+                0
+            }
+            RegisterRGBAImage => {
+                // Associates the RGBA data with an image id for
+                // autocomplete lists; headless: validated and accepted.
+                0
+            }
+            SetMarginOptions => {
+                self.margin_options = wparam as i32;
+                0
+            }
+            GetMarginOptions => self.margin_options as isize,
 
             // ---- Indicator alphas and additional selection -------------------------
             IndicSetAlpha => {

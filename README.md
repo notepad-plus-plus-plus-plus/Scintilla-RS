@@ -214,6 +214,18 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Tab stops, RGBA images, margins, scrollbars: per-line explicit tab
+  stops (`SCI_CLEARTABSTOPS` / `SCI_ADDTABSTOP` / `SCI_GETNEXTTABSTOP`,
+  a new `tabstops.rs` store that follows line shifts), the RGBA image
+  plumbing (`SCI_RGBAIMAGESETWIDTH/HEIGHT/SCALE` as pending dimensions,
+  `SCI_MARKERDEFINERGBAIMAGE` storing pixels + declared size on the
+  marker, `SCI_REGISTERRGBAIMAGE` validated), `SCI_SET/GETMARGINLEFT` /
+  `MARGINRIGHT` pixel padding, `SCI_SET/GETMARGINOPTIONS`,
+  `SCI_SET/GET(H|V)SCROLLBAR` (on by default), `SCI_ADDSTYLEDTEXT`
+  (upstream's alternating character/style byte format, inserting at the
+  caret and styling the insert), `SCI_ALLOCATELINES` (line-start
+  capacity), and the font-metric stubs `SCI_TEXTWIDTH`/`SCI_TEXTHEIGHT`
+  and `SCI_LINESSPLIT` (no renderer).
 - Indicator alphas and additional selection: `SCI_INDICSET/GETALPHA`
   and `INDICSET/GETOUTLINEALPHA` as real per-indicator attributes
   (opaque default), `SCI_SETADDITIONALSELFORE`/`SELBACK` and

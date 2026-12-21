@@ -34,6 +34,7 @@ pub mod search;
 pub mod selection;
 pub mod structs;
 pub mod styletable;
+pub mod tabstops;
 pub mod undo;
 
 pub use decorations::{Decorations, INDICATOR_IME, INDICATOR_MAX, IndicatorAttributes};
