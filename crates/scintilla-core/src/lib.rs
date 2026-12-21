@@ -29,6 +29,7 @@ pub mod element;
 pub mod gapvec;
 pub mod keymap;
 pub mod lexer;
+pub mod lexer_instance;
 pub mod margin_text;
 pub mod messages;
 pub mod notification;
@@ -46,7 +47,9 @@ pub mod wrap;
 pub use decorations::{Decorations, INDICATOR_IME, INDICATOR_MAX, IndicatorAttributes};
 pub use document::{Document, EolMode, Error};
 pub use editor::{CP_UTF8, Editor, MessageIO};
+pub use lexer_instance::LexerInstance;
 pub use messages::Message;
+
 pub use wrap::{WidthTable, WrapParams};
 
 pub use notification::{

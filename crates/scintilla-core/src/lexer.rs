@@ -22,7 +22,7 @@ pub struct SubStyleBlock {
 
 /// The property bag + keyword lists + sub-style allocations
 /// (upstream lex state).
-#[derive(Debug, Clone, Default)]
+#[derive(Default)]
 pub struct LexState {
     /// `SCI_SETPROPERTY` key/value pairs.
     props: BTreeMap<String, String>,
@@ -36,6 +36,12 @@ pub struct LexState {
     /// (`SCI_DISTANCETOSECONDARYSTYLES`; lexers that support secondary
     /// styles report their spacing, 0 when unsupported).
     distance_to_secondary: i32,
+    /// The attached lexer (upstream `LexInterface::instance`,
+    /// installed through `SCI_SETILEXER`). The Lexilla-RS crate
+    /// attaches its lexers through `Editor::set_lexer`; `None` is
+    /// upstream's no-lexer state and every instance-delegating
+    /// accessor keeps its documented fallback.
+    instance: Option<Box<dyn crate::lexer_instance::LexerInstance>>,
 }
 
 impl LexState {
@@ -83,7 +89,9 @@ impl LexState {
     /// or -1 without a lexer (`STYLE_DEFAULT` refuses, matching the
     /// upstream contract that the lexer owns the allocation).
     pub fn allocate_sub_styles(&mut self, style_base: i32, number_styles: i32) -> i32 {
-        if self.lexer_language.is_empty() || number_styles <= 0 {
+        // Upstream `LexState::AllocateSubStyles`: without a lexer
+        // instance the allocation is refused (-1).
+        if !self.has_instance() || number_styles <= 0 {
             return -1;
         }
         // Sub-styles live after the lexer's base styles: upstream puts
@@ -179,10 +187,144 @@ impl LexState {
         style
     }
 
-    /// `SCI_GETNAMEDSTYLES`: the total style count (base styles plus
-    /// every allocated sub-style).
+    /// `SCI_GETNAMEDSTYLES`: the lexer instance's style count, or -1
+    /// with no lexer attached (upstream `LexState::NamedStyles`).
     pub fn named_styles(&self) -> i32 {
-        self.sub_styles.values().map(|b| b.length).sum()
+        // Upstream `LexState::NamedStyles`: the instance owns the
+        // count and reports -1 without one. This engine keeps the
+        // sub-style table engine-side, so with an instance the count
+        // is the instance's base styles plus the engine's allocations.
+        match &self.instance {
+            Some(instance) => {
+                instance.named_styles() + self.sub_styles.values().map(|b| b.length).sum::<i32>()
+            }
+            None => -1,
+        }
+    }
+
+    /// Attaches a lexer instance (upstream `SCI_SETILEXER` /
+    /// `LexInterface::SetInstance`). A new instance replaces the
+    /// previous one; the property bag and word lists persist for the
+    /// container to re-install, mirroring upstream's `LexState`.
+    pub fn set_instance(&mut self, instance: Box<dyn crate::lexer_instance::LexerInstance>) {
+        self.lexer_language = instance.name().to_string();
+        self.instance = Some(instance);
+    }
+
+    /// `SCI_GETLEXERLANGUAGE` backed by the attached instance.
+    pub fn lexer_name(&self) -> &str {
+        match &self.instance {
+            Some(instance) => instance.name(),
+            None => &self.lexer_language,
+        }
+    }
+
+    /// `SCI_GETLEXER` (`SCLEX_*`) backed by the attached instance,
+    /// or 0 with none (upstream `LexState::GetIdentifier`).
+    pub fn lexer_identifier(&self) -> i32 {
+        match &self.instance {
+            Some(instance) => instance.identifier(),
+            None => 0,
+        }
+    }
+
+    /// Upstream `LexState::SetWordList`: installs word list `n` in the
+    /// instance and returns the first styling-invalid position (-1
+    /// when the instance does not use that list; 0 restyles
+    /// everything).
+    pub fn word_list_set(&mut self, n: usize, words: &str) -> isize {
+        match self.instance.as_mut() {
+            Some(instance) => instance.word_list_set(n, words),
+            None => -1,
+        }
+    }
+
+    /// Upstream `LexInterface::Colourise`: style and fold `len` bytes
+    /// from `start` through the instance. `-1` for `end` means the
+    /// document end. The initial style is the byte before `start`.
+    pub fn colourise(&mut self, doc: &mut crate::document::Document, start: usize, end: isize) {
+        let Some(instance) = self.instance.as_mut() else {
+            return;
+        };
+        let length = doc.len();
+        let end = if end < 0 {
+            length
+        } else {
+            (end as usize).min(length)
+        };
+        if end <= start {
+            return;
+        }
+        let init_style = if start > 0 {
+            doc.style_at(start - 1)
+        } else {
+            0
+        };
+        let len = end - start;
+        instance.lex(start, len, init_style, doc);
+        instance.fold(start, len, init_style, doc);
+    }
+
+    /// Upstream `LexState::NameOfStyle`.
+    pub fn name_of_style(&self, style: i32) -> String {
+        match &self.instance {
+            Some(instance) => instance.name_of_style(style),
+            None => String::new(),
+        }
+    }
+
+    /// Upstream `LexState::TagsOfStyle`.
+    pub fn tags_of_style(&self, style: i32) -> String {
+        match &self.instance {
+            Some(instance) => instance.tags_of_style(style),
+            None => String::new(),
+        }
+    }
+
+    /// Upstream `LexState::DescriptionOfStyle`.
+    pub fn description_of_style(&self, style: i32) -> String {
+        match &self.instance {
+            Some(instance) => instance.description_of_style(style),
+            None => String::new(),
+        }
+    }
+
+    /// Upstream `LexState::PropertyNames`.
+    pub fn property_names(&self) -> String {
+        match &self.instance {
+            Some(instance) => instance.property_names(),
+            None => String::new(),
+        }
+    }
+
+    /// Upstream `LexState::PropertyType`.
+    pub fn property_type(&self, name: &str) -> i32 {
+        // Upstream `LexState::PropertyType` falls back to Boolean.
+        match &self.instance {
+            Some(instance) => instance.property_type(name),
+            None => 0,
+        }
+    }
+
+    /// Upstream `LexState::DescribeProperty`.
+    pub fn describe_property(&self, name: &str) -> String {
+        match &self.instance {
+            Some(instance) => instance.describe_property(name),
+            None => String::new(),
+        }
+    }
+
+    /// Upstream `LexState::DescribeWordListSets`.
+    pub fn describe_word_list_sets(&self) -> String {
+        match &self.instance {
+            Some(instance) => instance.describe_word_list_sets(),
+            None => String::new(),
+        }
+    }
+
+    /// True when a lexer instance is attached.
+    pub fn has_instance(&self) -> bool {
+        self.instance.is_some()
     }
 }
 

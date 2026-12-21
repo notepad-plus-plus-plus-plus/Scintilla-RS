@@ -58,7 +58,6 @@ impl<'a> MessageIO<'a> {
 
 /// The editor component: a document plus caret, selection, target, and
 /// search state.
-#[derive(Debug)]
 pub struct Editor {
     doc: Document,
     /// All selections; `sel` marks the main range (upstream `Selection`).
@@ -572,6 +571,15 @@ impl Editor {
     /// by an edit (upstream `NotifyNeedShown`).
     pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
         std::mem::take(&mut self.need_shown)
+    }
+
+    /// Attaches a lexer instance (upstream `SCI_SETILEXER` /
+    /// `LexInterface::SetInstance`; the pointer handoff cannot cross
+    /// the crate boundary so the Lexilla-RS crate calls this with its
+    /// `LexerInstance` implementation). The lexer language follows
+    /// the instance's name.
+    pub fn set_lexer(&mut self, instance: Box<dyn crate::lexer_instance::LexerInstance>) {
+        self.lex_state.set_instance(instance);
     }
 
     /// Supplies the host font metrics (upstream `vstyle`'s average
@@ -2286,13 +2294,27 @@ impl Editor {
             // ---- Lexer describe and sub-style surface --------------------------------
             PrivateLexerCall => 0,
             PropertyNames => {
-                // The Lexilla-RS instance provides the property catalog
-                // through the crate API; without a lexer: empty.
-                io.write_output(&[]) as isize
+                // Upstream `LexState::PropertyNames` through the
+                // attached instance; empty without one.
+                let names = self.lex_state.property_names();
+                io.write_output(names.as_bytes()) as isize
             }
-            PropertyType => 0,
-            DescribeProperty => io.write_output(&[]) as isize,
-            DescribeKeyWordSets => io.write_output(&[]) as isize,
+            PropertyType => {
+                // Upstream `LexState::PropertyType`: SC_TYPE_*.
+                let key = nul_terminated_input(io);
+                self.lex_state.property_type(&String::from_utf8_lossy(key)) as isize
+            }
+            DescribeProperty => {
+                let key = nul_terminated_input(io);
+                let desc = self
+                    .lex_state
+                    .describe_property(&String::from_utf8_lossy(key));
+                io.write_output(desc.as_bytes()) as isize
+            }
+            DescribeKeyWordSets => {
+                let sets = self.lex_state.describe_word_list_sets();
+                io.write_output(sets.as_bytes()) as isize
+            }
             AllocateSubStyles => {
                 self.lex_state
                     .allocate_sub_styles(wparam as i32, lparam as i32) as isize
@@ -2319,15 +2341,23 @@ impl Editor {
                 self.lex_state.primary_style_from_style(wparam as i32) as isize
             }
             GetNamedStyles => self.lex_state.named_styles() as isize,
-            NameOfStyle | TagsOfStyle | DescriptionOfStyle => {
-                // Style metadata strings come from the lexer instance;
-                // headless without one: empty.
-                io.write_output(&[]) as isize
+            NameOfStyle => {
+                let name = self.lex_state.name_of_style(wparam as i32);
+                io.write_output(name.as_bytes()) as isize
+            }
+            TagsOfStyle => {
+                let tags = self.lex_state.tags_of_style(wparam as i32);
+                io.write_output(tags.as_bytes()) as isize
+            }
+            DescriptionOfStyle => {
+                let desc = self.lex_state.description_of_style(wparam as i32);
+                io.write_output(desc.as_bytes()) as isize
             }
             SetILexer => {
                 // The C-ABI lexer pointer cannot cross the message
-                // boundary; the Lexilla-RS crate attaches through the
-                // crate API. Accept and ignore.
+                // boundary; the Lexilla-RS crate attaches its lexers
+                // through `Editor::set_lexer` (the crate trait). The
+                // message itself stays the upstream no-op wire-wise.
                 0
             }
 
@@ -3091,10 +3121,13 @@ impl Editor {
             GetPrintWrapMode => self.print_wrap_mode as isize,
 
             // ---- Lexer interface ---------------------------------------------------
-            GetLexer => 0,
+            GetLexer => self.lex_state.lexer_identifier() as isize,
             Colourise => {
-                // Pure engine: styling is driven by the host through the
-                // StartStyling/SetStyling surface; colourise is a no-op.
+                // Upstream `LexInterface::Colourise`: style + fold the
+                // range through the attached instance; end -1 means the
+                // document end. Without an instance: upstream's
+                // container path (the host restyles).
+                self.lex_state.colourise(&mut self.doc, wparam, lparam);
                 0
             }
             SetProperty => {
@@ -3114,9 +3147,13 @@ impl Editor {
                 0
             }
             SetKeyWords => {
+                // Upstream stores the list in `LexState` and notifies
+                // the instance (`WordListSet`), which returns the first
+                // styling-invalid position.
                 let words = nul_terminated_input(io);
-                self.lex_state
-                    .set_keywords(wparam, &String::from_utf8_lossy(words));
+                let text = String::from_utf8_lossy(words).into_owned();
+                let _ = self.lex_state.word_list_set(wparam, &text);
+                self.lex_state.set_keywords(wparam, &text);
                 0
             }
             GetProperty | GetPropertyExpanded => {
@@ -3129,9 +3166,7 @@ impl Editor {
                 self.lex_state
                     .prop_int(&String::from_utf8_lossy(key), lparam as i32) as isize
             }
-            GetLexerLanguage => {
-                io.write_output(self.lex_state.lexer_language().as_bytes()) as isize
-            }
+            GetLexerLanguage => io.write_output(self.lex_state.lexer_name().as_bytes()) as isize,
 
             // ---- Margin text and annotation offsets --------------------------------
             MarginSetText => {

@@ -356,6 +356,24 @@ impl Document {
         self.styles.get(pos).unwrap_or(0)
     }
 
+    /// Sets the style byte at `pos` (used by lexer instances during
+    /// `Lex`; the position must be inside the document).
+    pub fn set_style_at(&mut self, pos: usize, style: u8) {
+        if pos < self.len() {
+            self.styles.fill(pos..pos + 1, style);
+        }
+    }
+
+    /// The bytes of `[start, start + len)` (clamped to the document);
+    /// lexer instances read their input through this.
+    pub fn bytes_range(&self, start: usize, len: usize) -> Vec<u8> {
+        let end = (start + len).min(self.len());
+        if start >= end {
+            return Vec::new();
+        }
+        self.text.slice_copy(start..end)
+    }
+
     /// Borrow the document bytes from `from` to the end contiguously,
     /// moving the internal gap to `from` (no copy).
     pub fn bytes_from(&mut self, from: usize) -> &[u8] {

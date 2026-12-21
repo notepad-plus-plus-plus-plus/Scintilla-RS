@@ -11,12 +11,54 @@ fn send(editor: &mut Editor, msg: u32, wparam: usize, lparam: isize) -> isize {
     editor.dispatch(msg, wparam, lparam, &mut io)
 }
 
+use scintilla_core::LexerInstance;
+use scintilla_core::document::Document;
+
+/// A minimal lexer instance: zero base styles of its own, so
+/// `SCI_GETNAMEDSTYLES` reflects exactly the engine-side sub-style
+/// allocations (upstream: allocation is refused without an instance;
+/// the count flows through the instance).
+struct EmptyLexer;
+
+impl LexerInstance for EmptyLexer {
+    fn name(&self) -> &str {
+        "substyletest"
+    }
+
+    fn identifier(&self) -> i32 {
+        0
+    }
+
+    fn word_list_set(&mut self, _n: usize, _keywords: &str) -> isize {
+        -1
+    }
+
+    fn lex(&mut self, _start: usize, _len: usize, _init: u8, _doc: &mut Document) {}
+
+    fn fold(&mut self, _start: usize, _len: usize, _init: u8, _doc: &mut Document) {}
+
+    fn named_styles(&self) -> i32 {
+        0
+    }
+
+    fn name_of_style(&self, _style: i32) -> String {
+        String::new()
+    }
+
+    fn tags_of_style(&self, _style: i32) -> String {
+        String::new()
+    }
+
+    fn description_of_style(&self, _style: i32) -> String {
+        String::new()
+    }
+}
+
 fn setup_lexer(editor: &mut Editor) {
-    // Attach a lexer language so allocations are allowed (the engine
-    // mirrors upstream's "no lexer -> -1" contract). There is no
-    // SCI_SETLEXERLANGUAGE message on this surface; the Lexilla-RS
-    // instance sets the language through the crate API.
-    editor.lex_state_mut().set_lexer_language("rust");
+    // Upstream's gate: without a lexer instance, allocations are
+    // refused (-1). The Lexilla-RS crate attaches through the crate
+    // API (the C pointer cannot cross the boundary).
+    editor.set_lexer(Box::new(EmptyLexer));
 }
 
 #[test]

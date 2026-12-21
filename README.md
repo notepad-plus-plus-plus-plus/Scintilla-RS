@@ -214,6 +214,26 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Lexer-instance contract (upstream `ILexer5` through
+  `LexInterface`/`LexState`): a new `lexer_instance` trait takes the
+  place of the `SCI_SETILEXER` pointer handoff — raw C pointers cannot
+  cross the crate boundary, so the Lexilla-RS crate attaches its
+  lexers through `Editor::set_lexer`. With an instance attached the
+  whole lexer surface becomes instance-backed exactly like upstream:
+  `SCI_GETLEXER`/`SCI_GETLEXERLANGUAGE` report the instance,
+  `SCI_GETNAMEDSTYLES` returns -1 without one (upstream's
+  no-instance contract) and the instance count plus engine-side
+  sub-style allocations with one, `SCI_NAME/TAGS/DESCRIPTIONOFSTYLE`
+  answer from the instance, `SCI_PROPERTYNAMES`/`PROPERTYTYPE`
+  (Boolean fallback without an instance, upstream
+  `TypeProperty::Boolean`)/`DESCRIBEPROPERTY`/
+  `DESCRIBEKEYWORDSETS` expose the property catalog,
+  `SCI_SETKEYWORDS` both stores the list and drives
+  `WordListSet`-style installation, and `SCI_COLOURISE` styles and
+  folds through the instance (`LexInterface::Colourise`: the
+  initial style is the byte before the range; -1 end means the
+  document end). Sub-style allocation now refuses without an
+  instance, matching upstream's `LexState::AllocateSubStyles`.
 - Wrap layout arithmetic (upstream `EditView::LayoutLine` +
   `LineLayout::WrapLine`): a new `wrap` module computes real display
   lines from host-supplied font metrics. The integration feeds the
