@@ -275,6 +275,17 @@ pub struct Editor {
     use_popup: i32,
     /// `SCI_STARTRECORD`/`STOPRECORD` macro recorder state.
     recording: bool,
+    /// Call tip state (upstream `CallTip`): active flag, start
+    /// position, text, highlight range, colours, tab size, above flag.
+    call_tip_active: bool,
+    call_tip_pos_start: usize,
+    call_tip_text: Vec<u8>,
+    call_tip_highlight: (isize, isize),
+    call_tip_colour_bg: u32,
+    call_tip_colour_fore: u32,
+    call_tip_colour_hlt: u32,
+    call_tip_tab_size: i32,
+    call_tip_above: bool,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -458,6 +469,15 @@ impl Editor {
             scale_technique: 0,
             use_popup: 1,
             recording: false,
+            call_tip_active: false,
+            call_tip_pos_start: 0,
+            call_tip_text: Vec::new(),
+            call_tip_highlight: (-1, -1),
+            call_tip_colour_bg: 0xFF_FF_FF,
+            call_tip_colour_fore: 0,
+            call_tip_colour_hlt: 0,
+            call_tip_tab_size: 0,
+            call_tip_above: false,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1903,6 +1923,50 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Call tips ----------------------------------------------------------------
+            CallTipShow => {
+                // Upstream shows the tip anchored at the position; the
+                // headless engine stores the state for the renderer.
+                self.call_tip_active = true;
+                self.call_tip_pos_start = wparam;
+                self.call_tip_text = nul_terminated_input(io).to_vec();
+                0
+            }
+            CallTipCancel => {
+                self.call_tip_active = false;
+                0
+            }
+            CallTipActive => self.call_tip_active as isize,
+            CallTipPosStart => self.call_tip_pos_start as isize,
+            CallTipSetPosStart => {
+                self.call_tip_pos_start = wparam;
+                0
+            }
+            CallTipSetHlt => {
+                self.call_tip_highlight = (wparam as isize, lparam);
+                0
+            }
+            CallTipSetBack => {
+                self.call_tip_colour_bg = wparam as u32;
+                0
+            }
+            CallTipSetFore => {
+                self.call_tip_colour_fore = wparam as u32;
+                0
+            }
+            CallTipSetForeHlt => {
+                self.call_tip_colour_hlt = wparam as u32;
+                0
+            }
+            CallTipUseStyle => {
+                self.call_tip_tab_size = wparam as i32;
+                0
+            }
+            CallTipSetPosition => {
+                self.call_tip_above = wparam != 0;
+                0
             }
 
             // ---- Miscellaneous state ---------------------------------------------------

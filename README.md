@@ -214,6 +214,13 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Call tips: the full `SCI_CALLTIP*` surface stored for the renderer —
+  `SCI_CALLTIPSHOW` (activates and anchors at the position, taking the
+  tip text), `SCI_CALLTIPCANCEL`/`CALLTIPACTIVE` (lifecycle),
+  `SCI_CALLTIPPOSSTART`/`SETPOSSTART` (the anchor position),
+  `SCI_CALLTIPSETHLT` (highlight range in the tip text), the three
+  colour setters (`SETBACK`/`SETFORE`/`SETFOREHLT`), `SCI_CALLTIPUSESTYLE`
+  (tab size), and `SCI_CALLTIPSETPOSITION` (above the line).
 - Miscellaneous state: `SCI_SET/GETFOCUS`, `SCI_USEPOPUP`,
   `SCI_SET/GETCURSOR`, `SCI_SET/GETCONTROLCHARSYMBOL`,
   `SCI_SET/GETIMEINTERACTION`, `SCI_SET/GETPOSITIONCACHE`,
