@@ -2003,6 +2003,16 @@ impl Document {
         self.margin_text.styles(line)
     }
 
+    /// `SCI_MARGINGETSTYLE`.
+    pub fn margin_style(&self, line: usize) -> i32 {
+        self.margin_text.style(line).unwrap_or(0)
+    }
+
+    /// `SCI_MARGINTEXTCLEARALL`.
+    pub fn margin_text_clear_all(&mut self) {
+        self.margin_text.clear_all();
+    }
+
     /// `SCI_EOLANNOTATIONSETTEXT`.
     pub fn eol_annotation_set_text(&mut self, line: usize, text: &[u8]) {
         self.eol_annotations.set_text(line, text);

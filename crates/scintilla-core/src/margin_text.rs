@@ -45,6 +45,11 @@ impl MarginTextStore {
         self.entries.entry(line).or_default().style = style;
     }
 
+    /// `SCI_MARGINGETSTYLE`: the whole-text style.
+    pub fn style(&self, line: usize) -> Option<i32> {
+        self.entries.get(&line).map(|e| e.style)
+    }
+
     /// `SCI_MARGINSETSTYLES`: one style byte per text byte.
     pub fn set_styles(&mut self, line: usize, styles: &[u8]) {
         self.entries.entry(line).or_default().styles = styles.to_vec();
@@ -53,6 +58,12 @@ impl MarginTextStore {
     /// `SCI_MARGINGETSTYLES`.
     pub fn styles(&self, line: usize) -> Option<&[u8]> {
         self.entries.get(&line).map(|e| e.styles.as_slice())
+    }
+
+    /// `SCI_MARGINTEXTCLEARALL`: clears every entry.
+    pub fn clear_all(&mut self) {
+        self.entries.clear();
+        self.style_offset = 0;
     }
 
     /// `SCI_MARGINSETSTYLEOFFSET` / `MARGINGETSTYLEOFFSET`.

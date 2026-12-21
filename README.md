@@ -214,6 +214,21 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Undo, target, and selection extras: `SCI_SETTARGETRANGE` +
+  `SCI_GETTARGETTEXT` (BytesResult read of the target), `SCI_SETSELECTION`
+  (caret + anchor in one), `SCI_CHANGESELECTIONMODE` (mode-only flip),
+  `SCI_GETLINESELSTART/ENDPOSITION` (the selection portion clipped to a
+  line, `-1` when none), `SCI_SEARCHANCHOR` (stored for the incremental
+  search commands), `SCI_ADDUNDOACTION` (a real container step in the
+  undo stack: undo consumes it without touching text; coalescable
+  containers merge with the following redo), `SCI_SETXCARETPOLICY` /
+  `SETYCARETPOLICY` / `SETVISIBLEPOLICY` (stored `(policy, slop)` pairs),
+  `SCI_TOGGLECARETSTICKY`, `SCI_SET/GETMOVEEXTENDSSELECTION`,
+  `SCI_SETLENGTHFORENCODE`, `SCI_GETGAPPOSITION` (doc end),
+  `SCI_MARGINGETSTYLE` / `SCI_MARGINTEXTCLEARALL`, and the safe-engine
+  pointer stubs (`SCI_GETCHARACTERPOINTER`/`GETRANGEPOINTER` return 0 —
+  no raw pointers cross the boundary) plus
+  `SCI_RELEASE/ALLOCATEEXTENDEDSTYLES` (style table has all 256 slots).
 - Navigation and edit commands (35 messages): the page family
   (`SCI_PAGEUP/PAGEDOWN` + Extend/RectExtend/Stuttered variants — one
   line per step headless, `LinesToScroll` floors at 1),

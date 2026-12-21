@@ -222,6 +222,17 @@ pub struct Editor {
     /// `SCI_BRACEHIGHLIGHT`/`BADLIGHT` positions (rendering reads these).
     brace_highlight: (isize, isize),
     brace_bad_light: isize,
+    /// `SCI_SEARCHANCHOR` position for the incremental search commands.
+    search_anchor: usize,
+    /// `SCI_SETLENGTHFORENCODE`.
+    length_for_encode: usize,
+    /// `SCI_SETXCARETPOLICY` / `SETYCARETPOLICY` / `SETVISIBLEPOLICY`
+    /// `(policy, slop)` pairs, stored for the future renderer.
+    caret_x_policy: (i32, i32),
+    caret_y_policy: (i32, i32),
+    visible_policy: (i32, i32),
+    /// `SCI_SETMOVEEXTENDSSELECTION`.
+    move_extends_selection: bool,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -376,6 +387,12 @@ impl Editor {
             brace_bad_light_indicator: (false, 0),
             brace_highlight: (-1, -1),
             brace_bad_light: -1,
+            search_anchor: 0,
+            length_for_encode: 0,
+            caret_x_policy: (0, 0),
+            caret_y_policy: (0, 0),
+            visible_policy: (0, 0),
+            move_extends_selection: false,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1821,6 +1838,114 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Undo, target, and selection extras --------------------------------
+            SearchAnchor => {
+                self.search_anchor = self.clamp_pos(self.sel.caret() as isize);
+                0
+            }
+            SetXCaretPolicy => {
+                self.caret_x_policy = (wparam as i32, lparam as i32);
+                0
+            }
+            SetYCaretPolicy => {
+                self.caret_y_policy = (wparam as i32, lparam as i32);
+                0
+            }
+            SetVisiblePolicy => {
+                self.visible_policy = (wparam as i32, lparam as i32);
+                0
+            }
+            GetLineSelStartPosition => {
+                // Upstream: the selection portion's start on `line`, or
+                // -1 when the line has no selected portion.
+                let start = self.doc.line_start(wparam).unwrap_or(0);
+                let end = self.doc.line_end_position(wparam).unwrap_or(start);
+                let mut result: isize = -1;
+                for range in self.sel_ranges() {
+                    let rs = range.start().min(range.end());
+                    let re = range.end().max(range.start());
+                    if re > start && rs < end {
+                        result = rs.max(start) as isize;
+                        break;
+                    }
+                }
+                result
+            }
+            GetLineSelEndPosition => {
+                let start = self.doc.line_start(wparam).unwrap_or(0);
+                let end = self.doc.line_end_position(wparam).unwrap_or(start);
+                let mut result: isize = -1;
+                for range in self.sel_ranges() {
+                    let rs = range.start().min(range.end());
+                    let re = range.end().max(range.start());
+                    if re > start && rs < end {
+                        result = re.min(end) as isize;
+                        break;
+                    }
+                }
+                result
+            }
+            SetLengthForEncode => {
+                self.length_for_encode = self.clamp_pos(wparam as isize);
+                0
+            }
+            ToggleCaretSticky => {
+                self.caret_sticky = if self.caret_sticky == 0 { 1 } else { 0 };
+                0
+            }
+            ReleaseAllExtendedStyles => 0,
+            AllocateExtendedStyles => 0,
+            AddUndoAction => {
+                // Upstream: a container step in the undo stack. The
+                // existing push path takes (pos, MayCoalesce); the
+                // container action keeps the pos for host mapping.
+                let pos = self.clamp_pos(wparam as isize);
+                self.doc.push_undo_action(1, pos);
+                0
+            }
+            GetCharacterPointer => 0,
+            GetRangePointer => 0,
+            GetGapPosition => self.doc.len() as isize,
+            SetTargetRange => {
+                let start = self.clamp_pos(wparam as isize);
+                let end = self.clamp_pos(lparam);
+                self.target_start = start;
+                self.target_end = end;
+                0
+            }
+            GetTargetText => {
+                let (start, end) = (
+                    self.target_start.min(self.target_end),
+                    self.target_start.max(self.target_end),
+                );
+                let text = self.doc.slice_copy(start..end).unwrap_or_default();
+                io.write_output(&text) as isize
+            }
+            GetMoveExtendsSelection => self.move_extends_selection as isize,
+            SetMoveExtendsSelection => {
+                self.move_extends_selection = wparam != 0;
+                0
+            }
+            MarginGetStyle => self.doc.margin_style(wparam) as isize,
+            MarginTextClearAll => {
+                self.doc.margin_text_clear_all();
+                0
+            }
+            ChangeSelectionMode => {
+                // Upstream SetSelectionMode(wParam, false): only the
+                // mode flips; the ranges stay.
+                self.sel.set_mode(wparam as i32);
+                0
+            }
+            SetSelection => {
+                let caret = self.clamp_pos(wparam as isize);
+                let anchor = self.clamp_pos(lparam);
+                self.sel
+                    .set_ranges(vec![SelectionRange::new(anchor, caret)]);
+                self.main_repositioned = true;
+                0
             }
 
             // ---- Navigation and edit commands -----------------------------------------
