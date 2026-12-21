@@ -7,6 +7,10 @@
 
 use crate::autoc::AutoComplete;
 use crate::document::{Document, EolMode, Error as DocError};
+use crate::element::{
+    ELEMENT_CARET, ELEMENT_SELECTION_ADDITIONAL_BACK, ELEMENT_SELECTION_ADDITIONAL_TEXT,
+    ELEMENT_SELECTION_BACK, ELEMENT_SELECTION_TEXT, ElementColours,
+};
 use crate::keymap::KeyMap;
 use crate::messages::Message;
 use crate::notification::{AutoCNotification, autoc_codes};
@@ -123,6 +127,35 @@ pub struct Editor {
     marker_defs: MarkerTable,
     /// The key-to-command map (`SCI_ASSIGNCMDKEY` family).
     keymap: KeyMap,
+    /// Element colours (`SCI_SETELEMENTCOLOUR` family and the legacy
+    /// selection/caret setters).
+    element_colours: ElementColours,
+    /// `SCI_SETSELALPHA` value (`SC_ALPHA_NOALPHA` = 256 means opaque).
+    sel_alpha: i32,
+    /// `SCI_SETSELEOLFILLED` flag.
+    sel_eol_filled: bool,
+    /// `SCI_SETCARETPERIOD` milliseconds (0 stops blinking).
+    caret_period: i32,
+    /// `SCI_SETCARETLINEVISIBLE` flag.
+    caret_line_visible: bool,
+    /// `SCI_SETCARETLINEBACK` colour.
+    caret_line_back: u32,
+    /// `SCI_SETCARETLINEFRAME` pixel width (0 = filled line).
+    caret_line_frame: isize,
+    /// `SCI_SETSELECTIONLAYER` value (`Layer`: base/under/over).
+    selection_layer: i32,
+    /// `SCI_SETCARETLINELAYER` value.
+    caret_line_layer: i32,
+    /// `SCI_SETCARETLINEHIGHLIGHTSUBLINE` flag.
+    caret_line_highlight_subline: bool,
+    /// `SCI_SETCARETSTICKY` value (`CaretSticky`: off/on/whitespace).
+    caret_sticky: i32,
+    /// `SCI_SETCARETWIDTH` pixels (clamped 0..20).
+    caret_width: i32,
+    /// `SCI_SETCARETSTYLE` value (`CaretStyle` bits; invalid -> Line).
+    caret_style: i32,
+    /// `SCI_SETCARETBLINK` flag.
+    caret_blink: bool,
     /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
     /// to the OS clipboard if it wants shared state.
     clipboard: Vec<u8>,
@@ -192,6 +225,20 @@ impl Editor {
             margins: MarginTable::default(),
             marker_defs: MarkerTable::default(),
             keymap: KeyMap::new(),
+            element_colours: ElementColours::default(),
+            sel_alpha: 256,
+            sel_eol_filled: false,
+            caret_period: 500,
+            caret_line_visible: false,
+            caret_line_back: 0xFF_EE_EE_EE,
+            caret_line_frame: 0,
+            selection_layer: 0,
+            caret_line_layer: 0,
+            caret_line_highlight_subline: false,
+            caret_sticky: 0,
+            caret_width: 1,
+            caret_style: 1,
+            caret_blink: true,
             clipboard: Vec::new(),
             paste_convert_endings: true,
             copy_separator: Vec::new(),
@@ -1530,6 +1577,147 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Element colours ---------------------------------------------
+            SetElementColour => {
+                self.element_colours.set(wparam as i32, lparam as u32);
+                0
+            }
+            GetElementColour => self.element_colours.get(wparam as i32),
+            ResetElementColour => {
+                self.element_colours.reset(wparam as i32);
+                0
+            }
+            GetElementIsSet => self.element_colours.is_set(wparam as i32) as isize,
+            GetElementAllowsTranslucent => {
+                // Upstream reports per-element translucency support; the
+                // colour-capable elements all allow it here.
+                1
+            }
+            GetElementBaseColour => {
+                // No platform theme: an unset element reports 0 (black).
+                0
+            }
+
+            // ---- Caret and selection appearance -----------------------------
+            SetSelFore => {
+                // Upstream sets both the main and additional text colours;
+                // wParam 0 resets them.
+                if wparam != 0 {
+                    self.element_colours
+                        .set(ELEMENT_SELECTION_TEXT, lparam as u32);
+                    self.element_colours
+                        .set(ELEMENT_SELECTION_ADDITIONAL_TEXT, lparam as u32);
+                } else {
+                    self.element_colours.reset(ELEMENT_SELECTION_TEXT);
+                    self.element_colours
+                        .reset(ELEMENT_SELECTION_ADDITIONAL_TEXT);
+                }
+                0
+            }
+            SetSelBack => {
+                if wparam != 0 {
+                    self.element_colours
+                        .set(ELEMENT_SELECTION_BACK, lparam as u32);
+                    self.element_colours
+                        .set(ELEMENT_SELECTION_ADDITIONAL_BACK, lparam as u32);
+                } else {
+                    self.element_colours.reset(ELEMENT_SELECTION_BACK);
+                    self.element_colours
+                        .reset(ELEMENT_SELECTION_ADDITIONAL_BACK);
+                }
+                0
+            }
+            GetSelAlpha => self.sel_alpha as isize,
+            SetSelAlpha => {
+                self.sel_alpha = lparam as i32;
+                0
+            }
+            GetSelEOLFilled => self.sel_eol_filled as isize,
+            SetSelEOLFilled => {
+                self.sel_eol_filled = wparam != 0;
+                0
+            }
+            SetCaretFore => {
+                self.element_colours.set(ELEMENT_CARET, wparam as u32);
+                0
+            }
+            GetCaretFore => self.element_colours.forced(ELEMENT_CARET, 0) as isize,
+            SetCaretPeriod => {
+                self.caret_period = wparam as i32;
+                0
+            }
+            GetCaretPeriod => self.caret_period as isize,
+            GetCaretLineVisible => self.caret_line_visible as isize,
+            SetCaretLineVisible => {
+                self.caret_line_visible = wparam != 0;
+                0
+            }
+            GetCaretLineBack => self.caret_line_back as isize,
+            SetCaretLineBack => {
+                self.caret_line_back = wparam as u32;
+                0
+            }
+            GetCaretLineFrame => self.caret_line_frame,
+            SetCaretLineFrame => {
+                self.caret_line_frame = wparam as isize;
+                0
+            }
+            SetEmptySelection => {
+                // Upstream `SetEmptySelection`: one empty selection at the
+                // position; the main range is repositioned.
+                let pos = self.clamp_pos(wparam as isize);
+                self.sel.set_ranges(vec![SelectionRange::new(pos, pos)]);
+                self.main_repositioned = true;
+                self.ranges_final = true;
+                0
+            }
+            GetSelectionLayer => self.selection_layer as isize,
+            SetSelectionLayer => {
+                self.selection_layer = wparam as i32;
+                0
+            }
+            GetCaretLineLayer => self.caret_line_layer as isize,
+            SetCaretLineLayer => {
+                self.caret_line_layer = wparam as i32;
+                0
+            }
+            GetCaretLineHighlightSubLine => self.caret_line_highlight_subline as isize,
+            SetCaretLineHighlightSubLine => {
+                self.caret_line_highlight_subline = wparam != 0;
+                0
+            }
+            GetCaretSticky => self.caret_sticky as isize,
+            SetCaretSticky => {
+                // Upstream clamps to CaretSticky::WhiteSpace (2).
+                if wparam <= 2 {
+                    self.caret_sticky = wparam as i32;
+                }
+                0
+            }
+            GetCaretWidth => self.caret_width as isize,
+            SetCaretWidth => {
+                self.caret_width = (wparam as i32).clamp(0, 20);
+                0
+            }
+            GetCaretStyle => self.caret_style as isize,
+            SetCaretStyle => {
+                // Invalid combinations default to the line caret (upstream
+                // rejects anything above Block|OverstrikeBlock|Curses|
+                // BlockAfter).
+                let style = wparam as i32;
+                self.caret_style = if style <= 0x2 | 0x10 | 0x20 | 0x40 {
+                    style
+                } else {
+                    1
+                };
+                0
+            }
+            GetCaretBlink => self.caret_blink as isize,
+            SetCaretBlink => {
+                self.caret_blink = wparam != 0;
+                0
             }
 
             // ---- Key bindings -----------------------------------------------

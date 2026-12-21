@@ -19,6 +19,7 @@ pub mod change_history;
 pub mod decorations;
 pub mod document;
 pub mod editor;
+pub mod element;
 pub mod gapvec;
 pub mod keymap;
 pub mod messages;

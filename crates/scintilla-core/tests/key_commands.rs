@@ -44,14 +44,23 @@ fn modifier_combinations_are_distinct() {
 #[test]
 fn map_api_round_trip() {
     let mut map = KeyMap::new();
-    let pair = KeyModifiers { key: 0x41, modifiers: 2 };
+    let pair = KeyModifiers {
+        key: 0x41,
+        modifiers: 2,
+    };
     map.assign(pair, Message::SelectAll);
     assert_eq!(map.find(pair), Message::SelectAll);
     assert_eq!(map.len(), 1);
     map.assign(pair, Message::Cut);
     assert_eq!(map.find(pair), Message::Cut, "re-assign overwrites");
     assert_eq!(map.len(), 1, "still one binding for the pair");
-    map.assign(KeyModifiers { key: 0x41, modifiers: 0 }, Message::Null);
+    map.assign(
+        KeyModifiers {
+            key: 0x41,
+            modifiers: 0,
+        },
+        Message::Null,
+    );
     assert_eq!(map.len(), 2);
     map.clear();
     assert!(map.is_empty());
