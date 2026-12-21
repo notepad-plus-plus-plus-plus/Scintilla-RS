@@ -4148,16 +4148,13 @@ impl Editor {
                 .indicator_attribute(wparam)
                 .map_or(0, |a| a.flags as isize),
             IsRangeWord => {
-                // Upstream `Editor::IsRangeWord`: every byte a word byte and
-                // the neighbours outside the range not word bytes.
+                // Upstream `Document::IsWordAt`, character-based: word
+                // edges at both ends (word/punctuation against a
+                // differing class), Unicode categories for non-ASCII.
                 let start = wparam;
                 let end = (lparam.max(0) as usize).min(self.doc.len());
                 let words = self.word_chars();
-                let inside =
-                    start < end && (start..end).all(|pos| words[self.doc.byte_at(pos) as usize]);
-                let prev_word = start > 0 && words[self.doc.byte_at(start - 1) as usize];
-                let next_word = end < self.doc.len() && words[self.doc.byte_at(end) as usize];
-                (inside && !prev_word && !next_word) as isize
+                self.doc.is_word_at(start, end, &words) as isize
             }
             SetIdleStyling => {
                 self.idle_styling = wparam as i32;

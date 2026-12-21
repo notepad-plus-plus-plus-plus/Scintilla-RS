@@ -1551,6 +1551,80 @@ impl Document {
         pos
     }
 
+    /// Upstream `Document::WordCharacterClass` for one byte position:
+    /// ASCII through the byte table, multi-byte through the Unicode
+    /// categories. Shared by the word-edge checks below.
+    fn word_character_class(&self, at: usize, word_chars: &[bool; 256]) -> u8 {
+        let b = self.byte_at(at);
+        if b < 0x80 {
+            if crate::search::is_word_byte(b, word_chars) {
+                2
+            } else if b.is_ascii_whitespace() {
+                0
+            } else {
+                3
+            }
+        } else {
+            crate::charcategory::decode_utf8_at(|i| self.byte_at_opt(i), at)
+                .and_then(|(cp, _)| crate::charcategory::word_class(cp))
+                .unwrap_or(3)
+        }
+    }
+
+    /// Upstream `Document::IsWordStartAt`: the character at `pos` is a
+    /// word edge — its class is word/punctuation and differs from the
+    /// character before (space at the document start).
+    fn is_word_start_at(&self, pos: usize, word_chars: &[bool; 256]) -> bool {
+        if pos >= self.len() {
+            return false;
+        }
+        let cc_here = self.word_character_class(pos, word_chars);
+        let cc_prev = if pos > 0 {
+            let width = self.width_before(pos);
+            self.word_character_class(pos - width, word_chars)
+        } else {
+            0
+        };
+        is_word_edge(cc_here, cc_prev)
+    }
+
+    /// Upstream `Document::IsWordEndAt`: the character before `pos`
+    /// is a word/punctuation edge against the character at `pos`
+    /// (space at the document end).
+    fn is_word_end_at(&self, pos: usize, word_chars: &[bool; 256]) -> bool {
+        if pos == 0 || pos > self.len() {
+            return false;
+        }
+        let cc_prev = {
+            let width = self.width_before(pos);
+            self.word_character_class(pos - width, word_chars)
+        };
+        let cc_here = if pos < self.len() {
+            self.word_character_class(pos, word_chars)
+        } else {
+            0
+        };
+        is_word_edge(cc_prev, cc_here)
+    }
+
+    /// Upstream `Document::IsWordAt` behind `SCI_ISRANGEWORD`.
+    pub fn is_word_at(&self, start: usize, end: usize, word_chars: &[bool; 256]) -> bool {
+        start < end
+            && self.is_word_start_at(start, word_chars)
+            && self.is_word_end_at(end, word_chars)
+    }
+
+    /// The UTF-8 width of the character ending at `end`.
+    fn width_before(&self, end: usize) -> usize {
+        let mut lead = end - 1;
+        let mut steps = 0;
+        while lead > 0 && (self.byte_at(lead) & 0xC0) == 0x80 && steps < 3 {
+            lead -= 1;
+            steps += 1;
+        }
+        end - lead
+    }
+
     /// Drains queued `SCN_NEEDSHOWN` touches.
     pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
         std::mem::take(&mut self.pending_need_shown)
@@ -2372,4 +2446,10 @@ impl Document {
         self.eol_mode = mode;
         Ok(())
     }
+}
+
+/// Upstream `IsWordEdge`: the classes differ and the *left* side is a
+/// word or punctuation character (space never starts or ends a word).
+fn is_word_edge(cc: u8, cc_next: u8) -> bool {
+    cc != cc_next && (cc == 2 || cc == 3)
 }

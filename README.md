@@ -214,6 +214,14 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Character-based word edges: `SCI_ISRANGEWORD` now runs upstream's
+  `Document::IsWordAt` — `IsWordStartAt`/`IsWordEndAt` word-edge
+  checks over the four classes (word, space, new-line, punctuation),
+  character-based through the same Unicode categories, with the
+  document bounds acting as space. Punctuation runs are edges too
+  (`a -- b` recognises `--`), digits and letters share the word class
+  so `1д2` is one run exactly like `1a2`, and half of a multi-byte
+  character is never a word.
 - Unicode word classification: upstream's `CharacterCategoryMap.cxx`
   range table (4145 packed entries, Unicode 17 data) is extracted
   verbatim into `charcategorytables.rs` and searched with the exact
