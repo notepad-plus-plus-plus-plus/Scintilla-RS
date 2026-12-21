@@ -317,6 +317,16 @@ impl Document {
         self.text.get(pos).unwrap_or(0)
     }
 
+    /// The byte at `pos`, or `None` past the end — the UTF-8 decoder
+    /// uses the difference to detect truncated sequences.
+    pub fn byte_at_opt(&self, pos: usize) -> Option<u8> {
+        if pos < self.text.len() {
+            self.text.get(pos)
+        } else {
+            None
+        }
+    }
+
     /// Style byte at `pos`, or `0` past the end (`SCI_GETSTYLEAT`).
     pub fn style_at(&self, pos: usize) -> u8 {
         self.styles.get(pos).unwrap_or(0)
@@ -1444,10 +1454,15 @@ impl Document {
 
     /// Upstream `Document::ExtendWordSelect` behind `WordStartPosition` /
     /// `WordEndPosition`: walks from `pos` in `delta` direction while the
-    /// word character class stays the same. `only_word_characters`
-    /// (upstream `lParam != 0`) starts from the word class and stops at the
-    /// first non-word byte; otherwise the class of the byte at `pos`
-    /// governs. Byte-level: two classes (word per `word_chars`, other).
+    /// character class stays the same, one *character* (UTF-8 sequence)
+    /// at a time — upstream `CharacterBefore`/`CharacterAfter`. ASCII
+    /// bytes classify through the caller's word table; multi-byte
+    /// sequences classify through the Unicode categories (letters,
+    /// numbers, and marks are words; separators and controls are space;
+    /// punctuation and symbols are punctuation — upstream
+    /// `WordCharacterClass` for the UTF-8 code page).
+    /// `only_word_characters` (upstream `lParam != 0`) starts from the
+    /// word class and stops at the first non-word character.
     pub fn extend_word_select(
         &self,
         mut pos: usize,
@@ -1455,32 +1470,82 @@ impl Document {
         only_word_characters: bool,
         word_chars: &[bool; 256],
     ) -> usize {
-        let class_of = |b: u8| crate::search::is_word_byte(b, word_chars);
+        // The class of one character starting at byte `at` (upstream
+        // `WordCharacterClass`: word / space / punctuation).
+        let class_at = |at: usize| -> u8 {
+            let b = self.byte_at(at);
+            if b < 0x80 {
+                if crate::search::is_word_byte(b, word_chars) {
+                    2
+                } else if b.is_ascii_whitespace() {
+                    0
+                } else {
+                    3
+                }
+            } else {
+                match crate::charcategory::decode_utf8_at(|i| self.byte_at_opt(i), at)
+                    .and_then(|(cp, _)| crate::charcategory::word_class(cp))
+                {
+                    Some(class) => class,
+                    // Stray byte: keep the byte-level fallback.
+                    None => {
+                        if crate::search::is_word_byte(b, word_chars) {
+                            2
+                        } else {
+                            3
+                        }
+                    }
+                }
+            }
+        };
+        // The UTF-8 width of the character ending at `end` (searching
+        // back for its lead byte: upstream `CharacterBefore`).
+        let width_before = |end: usize| -> usize {
+            let mut lead = end - 1;
+            let mut steps = 0;
+            while lead > 0 && (self.byte_at(lead) & 0xC0) == 0x80 && steps < 3 {
+                lead -= 1;
+                steps += 1;
+            }
+            end - lead
+        };
+        // The UTF-8 width of the character at `at`.
+        let width_at = |at: usize| -> usize {
+            match crate::charcategory::decode_utf8_at(|i| self.byte_at_opt(i), at) {
+                Some((_, width)) => width,
+                None => 1,
+            }
+        };
+        const WORD: u8 = 2;
         if delta < 0 {
             let cc_start = if only_word_characters {
-                true
+                WORD
             } else if pos > 0 {
-                class_of(self.byte_at(pos - 1))
+                class_at(pos - width_before(pos))
             } else {
-                true
+                WORD
             };
             while pos > 0 {
-                if class_of(self.byte_at(pos - 1)) != cc_start {
+                let width = width_before(pos);
+                if class_at(pos - width) != cc_start {
                     break;
                 }
-                pos -= 1;
+                pos -= width;
             }
         } else {
             let cc_start = if only_word_characters {
-                true
+                WORD
+            } else if pos < self.len() {
+                class_at(pos)
             } else {
-                class_of(self.byte_at(pos))
+                WORD
             };
             while pos < self.len() {
-                if class_of(self.byte_at(pos)) != cc_start {
+                let width = width_at(pos);
+                if class_at(pos) != cc_start {
                     break;
                 }
-                pos += 1;
+                pos += width;
             }
         }
         pos

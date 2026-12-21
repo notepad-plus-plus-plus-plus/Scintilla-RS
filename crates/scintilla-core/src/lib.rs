@@ -18,6 +18,8 @@ pub mod autoc;
 pub mod casetables;
 pub mod change_history;
 pub mod charcase;
+pub mod charcategory;
+pub mod charcategorytables;
 pub mod charclass;
 pub mod decorations;
 pub mod document;
