@@ -1053,6 +1053,85 @@ impl Editor {
         lparam as i32
     }
 
+    /// Upstream `Selection::Truncate` after deserialization: clamps
+    /// every stored position and virtual-space offset to the document.
+    fn truncate_selection_to_doc(&mut self) {
+        // Clamp in place: `set_ranges` would flatten rectangle mode
+        // back to stream (upstream `Truncate` preserves the type).
+        let len = self.doc.len();
+        let count = self.sel.count();
+        for r in 0..count {
+            if let Some(range) = self.sel.range(r) {
+                let clamped = SelectionRange::with_vs(
+                    range.anchor.min(len),
+                    range.caret.min(len),
+                    range.vs_anchor,
+                    range.vs_caret,
+                );
+                self.sel
+                    .set_range_vs(r, clamped.vs_anchor, clamped.vs_caret);
+                self.sel
+                    .set_range_positions(r, clamped.anchor, clamped.caret);
+            }
+        }
+    }
+
+    /// Upstream `InsertPasteShape(rectangular)`: splits the payload on
+    /// its EOLs and inserts one fragment per line, starting at the
+    /// caret's line, at the caret's column (clamped to each line's
+    /// end). The caret ends after the last inserted fragment.
+    fn insert_rectangular(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        // Split on CRLF, lone CR, or lone LF.
+        let mut fragments: Vec<&[u8]> = Vec::new();
+        let mut start = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\n' {
+                fragments.push(&bytes[start..i]);
+                i += 1;
+                start = i;
+            } else if bytes[i] == b'\r' {
+                fragments.push(&bytes[start..i]);
+                i += if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                    2
+                } else {
+                    1
+                };
+                start = i;
+            } else {
+                i += 1;
+            }
+        }
+        if start < bytes.len() {
+            fragments.push(&bytes[start..]);
+        }
+        // Column from the caret's line start.
+        let caret = self.sel_main_range().caret;
+        let first_line = self.doc.line_from_position(caret);
+        let line_start = self.doc.line_start(first_line).unwrap_or(0);
+        let column = caret - line_start;
+        let mut pos = caret;
+        let mut last_end = caret;
+        for (offset, fragment) in fragments.iter().enumerate() {
+            let line = first_line + offset;
+            if line >= self.doc.line_count() {
+                break;
+            }
+            let ls = self.doc.line_start(line).unwrap_or(0);
+            let le = self.doc.line_end_position(line).unwrap_or(ls);
+            let at = (ls + column).min(le);
+            if self.doc.insert_bytes(at, fragment).is_ok() {
+                last_end = at + fragment.len();
+                pos = last_end;
+            }
+        }
+        let _ = pos;
+        self.set_sel_raw(last_end, last_end);
+    }
+
     /// The lexer-interface state: the Lexilla-RS crate attaches its
     /// lexers and reads properties/keyword lists through here, and
     /// tests use it to set the lexer language (there is no upstream
@@ -1932,6 +2011,57 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Selection serialization and rectangular replace ---------------------
+            SetSelectionSerialized => {
+                let text = nul_terminated_input(io);
+                let parsed =
+                    crate::selection::Selection::from_serialized(&String::from_utf8_lossy(text));
+                // Upstream Truncate: clamp every position to the doc.
+                self.sel = parsed;
+                self.truncate_selection_to_doc();
+                self.main_repositioned = true;
+                0
+            }
+            GetSelectionSerialized => {
+                let text = self.sel.to_serialized();
+                io.write_output(text.as_bytes()) as isize
+            }
+            ReplaceRectangular => {
+                // Upstream: clear the rectangular selection's contents,
+                // then insert the text as a rectangle at the caret.
+                let bytes = sized_input(io, wparam).to_vec();
+                self.doc.begin_undo_action();
+                if !self.sel_main_range().is_empty() {
+                    let _ = self.replace_selection(b"");
+                }
+                self.insert_rectangular(&bytes);
+                self.doc.end_undo_action();
+                0
+            }
+            ReplaceTargetMinimal => {
+                // Upstream ReplaceType::minimal: the replaced text is
+                // reused as much as possible; headless this collapses
+                // to the basic replace of the target range.
+                let bytes = if wparam == usize::MAX {
+                    nul_terminated_input(io).to_vec()
+                } else {
+                    sized_input(io, wparam).to_vec()
+                };
+                let text = match std::str::from_utf8(&bytes) {
+                    Ok(t) => t,
+                    Err(_) => return 0,
+                };
+                let (start, end) = (
+                    self.target_start.min(self.target_end),
+                    self.target_start.max(self.target_end),
+                );
+                if self.doc.replace_range(start..end, text).is_err() {
+                    return 0;
+                }
+                self.target_end = start + bytes.len();
+                bytes.len() as isize
             }
 
             // ---- Lexer describe and sub-style surface --------------------------------

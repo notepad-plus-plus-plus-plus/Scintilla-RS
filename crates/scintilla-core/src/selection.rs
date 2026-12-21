@@ -112,6 +112,7 @@ fn move_position(
 pub const SEL_STREAM: i32 = 0;
 pub const SEL_RECTANGLE: i32 = 1;
 pub const SEL_LINES: i32 = 2;
+pub const SEL_THIN: i32 = 3;
 
 /// All selections with the main one marked (upstream `Selection`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +148,15 @@ impl Selection {
     }
 
     /// Sets the virtual-space offsets of one stored range (stream mode).
+    /// Writes one range's positions in place (upstream `SetRange` for
+    /// index n), preserving the mode.
+    pub fn set_range_positions(&mut self, index: usize, anchor: usize, caret: usize) {
+        if let Some(range) = self.ranges.get_mut(index) {
+            range.anchor = anchor;
+            range.caret = caret;
+        }
+    }
+
     pub fn set_range_vs(&mut self, index: usize, vs_anchor: usize, vs_caret: usize) {
         if let Some(range) = self.ranges.get_mut(index) {
             range.vs_anchor = vs_anchor;
@@ -260,6 +270,133 @@ impl Selection {
         self.ranges = ranges;
         if self.main >= self.ranges.len() {
             self.main = self.ranges.len() - 1;
+        }
+    }
+
+    /// `SCI_GETSELECTIONSERIALIZED`: the upstream wire format — an
+    /// optional `R`/`L`/`T` mode prefix, an optional `#main,` when the
+    /// main index is non-zero, then `anchor[-caret]` pairs joined by
+    /// commas; rectangle/thin selections serialize their base range.
+    /// Virtual space rides along as `v<n>` suffixes.
+    pub fn to_serialized(&self) -> String {
+        let mut result = String::new();
+        match self.mode {
+            SEL_RECTANGLE => result.push('R'),
+            SEL_LINES => result.push('L'),
+            SEL_THIN => result.push('T'),
+            _ => {}
+        }
+        if self.main > 0 {
+            result.push('#');
+            result.push_str(&self.main.to_string());
+            result.push(',');
+        }
+        if self.mode == SEL_RECTANGLE || self.mode == SEL_THIN {
+            result.push_str(&Self::range_to_string(&self.rect_base));
+        } else {
+            for (r, range) in self.ranges.iter().enumerate() {
+                if r > 0 {
+                    result.push(',');
+                }
+                result.push_str(&Self::range_to_string(range));
+            }
+        }
+        result
+    }
+
+    fn range_to_string(range: &SelectionRange) -> String {
+        let mut out = String::new();
+        out.push_str(&Self::position_to_string(range.anchor, range.vs_anchor));
+        if range.caret != range.anchor || range.vs_caret != range.vs_anchor {
+            out.push('-');
+            out.push_str(&Self::position_to_string(range.caret, range.vs_caret));
+        }
+        out
+    }
+
+    fn position_to_string(position: usize, virtual_space: usize) -> String {
+        if virtual_space > 0 {
+            format!("{position}v{virtual_space}")
+        } else {
+            position.to_string()
+        }
+    }
+
+    /// `SCI_SETSELECTIONSERIALIZED`: parses the wire format produced by
+    /// [`Self::to_serialized`]. Malformed input yields the empty
+    /// selection, like upstream's catch-all.
+    pub fn from_serialized(serialized: &str) -> Self {
+        let mut sel = Self::default();
+        let mut sv = serialized;
+        if sv.is_empty() {
+            return sel;
+        }
+        // Mode prefix.
+        let mode = match sv.chars().next() {
+            Some('R') => SEL_RECTANGLE,
+            Some('L') => SEL_LINES,
+            Some('T') => SEL_THIN,
+            _ => SEL_STREAM,
+        };
+        if mode != SEL_STREAM {
+            sv = &sv[1..];
+        }
+        // Optional main index.
+        let mut main = 0usize;
+        if let Some(rest) = sv.strip_prefix('#') {
+            let (num, rest2) = take_number(rest);
+            main = num;
+            sv = rest2.strip_prefix(',').unwrap_or(rest2);
+        }
+        if mode == SEL_RECTANGLE || mode == SEL_THIN {
+            let Some(range) = Self::range_from_sv(&mut sv) else {
+                return Self::default();
+            };
+            sel.set_mode(mode);
+            sel.rect_base = range;
+            // Ensure enough ranges exist for `main` to be in bounds.
+            for _ in 0..=main {
+                sel.ranges.push(SelectionRange::new(0, 0));
+            }
+            sel.main = main.min(sel.ranges.len() - 1);
+            return sel;
+        }
+        let mut ranges: Vec<SelectionRange> = Vec::new();
+        while !sv.is_empty() {
+            if let Some(stripped) = sv.strip_prefix(',') {
+                sv = stripped;
+            }
+            match Self::range_from_sv(&mut sv) {
+                Some(range) => ranges.push(range),
+                None => {
+                    if ranges.is_empty() {
+                        return Self::default();
+                    }
+                    break;
+                }
+            }
+        }
+        if ranges.is_empty() {
+            return Self::default();
+        }
+        sel.set_mode(mode);
+        sel.main = main.min(ranges.len() - 1);
+        sel.ranges = ranges;
+        sel
+    }
+
+    fn range_from_sv(sv: &mut &str) -> Option<SelectionRange> {
+        let (anchor, vs_anchor, rest) = take_position(sv)?;
+        *sv = rest;
+        if let Some(stripped) = sv.strip_prefix('-') {
+            *sv = stripped;
+            let (caret, vs_caret, rest2) = take_position(sv)?;
+            *sv = rest2;
+            Some(SelectionRange::with_vs(anchor, caret, vs_anchor, vs_caret))
+        } else {
+            Some(SelectionRange::with_vs(
+                anchor, anchor, vs_anchor, vs_anchor,
+            ))
         }
     }
 
@@ -400,6 +537,27 @@ impl Selection {
             }
             i += 1;
         }
+    }
+}
+
+/// Parses a decimal prefix, returning the value and the remainder.
+fn take_number(sv: &str) -> (usize, &str) {
+    let digits = sv.find(|c: char| !c.is_ascii_digit()).unwrap_or(sv.len());
+    let (num, rest) = sv.split_at(digits);
+    (num.parse().unwrap_or(0), rest)
+}
+
+/// Parses `position` with an optional `v<virtualspace>` suffix.
+fn take_position(sv: &str) -> Option<(usize, usize, &str)> {
+    if sv.is_empty() || !sv.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    let (position, rest) = take_number(sv);
+    if let Some(rest2) = rest.strip_prefix('v') {
+        let (vs, rest3) = take_number(rest2);
+        Some((position, vs, rest3))
+    } else {
+        Some((position, 0, rest))
     }
 }
 

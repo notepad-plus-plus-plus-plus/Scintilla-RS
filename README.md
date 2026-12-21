@@ -214,6 +214,20 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Selection serialization: the upstream wire format (`R`/`L`/`T` mode
+  prefix, `#main,` when the main index is non-zero, then
+  `anchor[-caret]` pairs with `v<virtualspace>` suffixes) for both
+  `SCI_GETSELECTIONSERIALIZED` and `SCI_SETSELECTIONSERIALIZED` — the
+  parser reproduces upstream's `Selection(std::string_view)` exactly,
+  including the malformed-input fallback to an empty selection, and the
+  deserialized selection is truncated to the document *in place* so
+  rectangle mode survives (a new `Selection::set_range_positions`
+  keeps the mode where `set_ranges` would flatten it).
+  `SCI_REPLACERECTANGULAR` (clear the selection, then insert the text
+  as a rectangle: CRLF/CR/LF fragments distributed per line at the
+  caret's column) and `SCI_REPLACETARGETMINIMAL` (the minimal-reuse
+  replace contract; headless it performs the target replace) complete
+  the editing surface.
 - Lexer describe and sub-style surface: the 40xx block lands in the
   engine as real storage the Lexilla-RS instance reads and writes
   through the new `Editor::lex_state_mut()` accessor (there is no
