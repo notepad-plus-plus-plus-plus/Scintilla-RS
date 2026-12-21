@@ -1747,6 +1747,75 @@ impl Document {
         1
     }
 
+    /// Upstream `BraceOpposite` (the pairs table).
+    fn brace_opposite(ch: u8) -> u8 {
+        match ch {
+            b'(' => b')',
+            b')' => b'(',
+            b'[' => b']',
+            b']' => b'[',
+            b'{' => b'}',
+            b'}' => b'{',
+            b'<' => b'>',
+            b'>' => b'<',
+            _ => 0,
+        }
+    }
+
+    /// `SCI_BRACEMATCH` / `SCI_BRACEMATCHNEXT` — upstream
+    /// `Document::BraceMatch`: a depth counter walks in the direction
+    /// implied by the character itself; positions past the styled region
+    /// match any style, styled positions must share the brace's style.
+    pub fn brace_match(
+        &self,
+        position: isize,
+        _max_restyle: isize,
+        start_pos: isize,
+        use_start_pos: bool,
+    ) -> isize {
+        if position < 0 || position as usize >= self.len() {
+            return -1;
+        }
+        let ch_brace = self.byte_at(position as usize);
+        let ch_seek = Self::brace_opposite(ch_brace);
+        if ch_seek == 0 {
+            return -1;
+        }
+        let sty_brace = self.style_at(position as usize);
+        if !matches!(
+            ch_brace,
+            b'(' | b'[' | b'{' | b'<' | b')' | b']' | b'}' | b'>'
+        ) {
+            return -1;
+        }
+        let direction: isize = if matches!(ch_brace, b'(' | b'[' | b'{' | b'<') {
+            1
+        } else {
+            -1
+        };
+        let mut depth: isize = 1;
+        let mut pos: isize = if use_start_pos {
+            start_pos
+        } else {
+            position + direction
+        };
+        let len = self.len() as isize;
+        while pos >= 0 && pos < len {
+            let ch_at = self.byte_at(pos as usize);
+            if ch_at == ch_brace || ch_at == ch_seek {
+                let past_styled = (pos as usize) > self.end_styled();
+                if past_styled || self.style_at(pos as usize) == sty_brace {
+                    depth += if ch_at == ch_brace { 1 } else { -1 };
+                    if depth == 0 {
+                        return pos;
+                    }
+                }
+            }
+            pos += direction;
+        }
+        -1
+    }
+
     /// Whether `line` is visible given the expansion of its ancestor fold
     /// regions (`SCI_GETLINEVISIBLE`).
     ///

@@ -214,6 +214,14 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Brace matching: `SCI_BRACEMATCH` (2353) / `SCI_BRACEMATCHNEXT` (2369)
+  — a faithful port of upstream `Document::BraceMatch`: the depth walk
+  moves in the direction implied by the brace itself, positions past the
+  styled region match any style, styled positions must share the brace's
+  style, all four pairs `()[]{}` plus `<>`, `BraceMatchNext` starts its
+  walk exactly at `startPos`. Also `SCI_BRACEHIGHLIGHT` / `BADLIGHT`
+  (stored positions for the renderer) and `SCI_BRACEHIGHLIGHTINDICATOR` /
+  `BADLIGHTINDICATOR` (bounded by `INDICATOR_MAX`).
 - Line visibility and display mapping: `SCI_SHOWLINES` / `SCI_HIDELINES`
   (upstream `SetVisible` — an inclusive range recorded independently of
   folds; showing also expands contracted ancestors like `EnsureVisible`),

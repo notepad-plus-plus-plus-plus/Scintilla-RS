@@ -215,6 +215,13 @@ pub struct Editor {
     eol_annotation_visible: i32,
     /// `SCI_EOLANNOTATIONSETSTYLEOFFSET`.
     eol_annotation_style_offset: i32,
+    /// `SCI_BRACEHIGHLIGHTINDICATOR` state: (set?, indicator).
+    brace_highlight_indicator: (bool, i32),
+    /// `SCI_BRACEBADLIGHTINDICATOR` state.
+    brace_bad_light_indicator: (bool, i32),
+    /// `SCI_BRACEHIGHLIGHT`/`BADLIGHT` positions (rendering reads these).
+    brace_highlight: (isize, isize),
+    brace_bad_light: isize,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -365,6 +372,10 @@ impl Editor {
             print_wrap_mode: 0,
             eol_annotation_visible: 0,
             eol_annotation_style_offset: 0,
+            brace_highlight_indicator: (false, 0),
+            brace_bad_light_indicator: (false, 0),
+            brace_highlight: (-1, -1),
+            brace_bad_light: -1,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1720,6 +1731,32 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Brace matching ------------------------------------------------------
+            BraceMatch => self.doc.brace_match(wparam as isize, lparam, 0, false),
+            BraceMatchNext => self.doc.brace_match(wparam as isize, 0, lparam, true),
+            BraceHighlight => {
+                // Upstream SetBraceHighlight(pos1, pos2, style); the
+                // highlight pair is stored for the renderer.
+                self.brace_highlight = (wparam as isize, lparam);
+                0
+            }
+            BraceBadLight => {
+                self.brace_bad_light = lparam;
+                0
+            }
+            BraceHighlightIndicator => {
+                if lparam >= 0 && lparam as usize <= crate::decorations::INDICATOR_MAX {
+                    self.brace_highlight_indicator = (wparam != 0, lparam as i32);
+                }
+                0
+            }
+            BraceBadLightIndicator => {
+                if lparam >= 0 && lparam as usize <= crate::decorations::INDICATOR_MAX {
+                    self.brace_bad_light_indicator = (wparam != 0, lparam as i32);
+                }
+                0
             }
 
             // ---- Line visibility and display mapping ------------------------------
