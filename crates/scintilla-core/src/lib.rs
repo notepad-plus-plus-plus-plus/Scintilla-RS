@@ -41,11 +41,14 @@ pub mod structs;
 pub mod styletable;
 pub mod tabstops;
 pub mod undo;
+pub mod wrap;
 
 pub use decorations::{Decorations, INDICATOR_IME, INDICATOR_MAX, IndicatorAttributes};
 pub use document::{Document, EolMode, Error};
 pub use editor::{CP_UTF8, Editor, MessageIO};
 pub use messages::Message;
+pub use wrap::{WidthTable, WrapParams};
+
 pub use notification::{
     AutoCNotification, MacroRecordNotification, Modification, autoc_codes, modification_flags,
 };

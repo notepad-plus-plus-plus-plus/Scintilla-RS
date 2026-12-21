@@ -214,6 +214,21 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Wrap layout arithmetic (upstream `EditView::LayoutLine` +
+  `LineLayout::WrapLine`): a new `wrap` module computes real display
+  lines from host-supplied font metrics. The integration feeds the
+  measured widths through `Editor::set_char_width_table` (per-byte
+  advances, space width, average width) and `set_wrap_width` (the
+  client area in pixels); until then the documented no-metrics
+  defaults hold (`SCI_TEXTWIDTH` 0, `SCI_WRAPCOUNT` 1). With metrics:
+  `SCI_TEXTWIDTH` measures tab-expanded text (per-line explicit stops
+  via `SCI_ADDTABSTOP`, default `SCI_GETTABWIDTH` grid otherwise), and
+  `SCI_WRAPCOUNT` ports the upstream break rules — fill each display
+  line to the width, backtrack to the last space boundary (word and
+  whitespace modes; char mode skips the backtrack), never break
+  before the display line's start, at least one character per line,
+  the wrap-indent modes (`Fixed`/`Same`/`Indent`/`DeepIndent`) with
+  upstream's sanity fallback and the visual-flag reservations.
 - Multi-byte code-page model (upstream `UniConversion.cxx` /
   `Document.cxx`): a new `dbcs` module ports `UTF8Classify` exactly —
   byte widths from the lead-byte table, overlong/surrogate/

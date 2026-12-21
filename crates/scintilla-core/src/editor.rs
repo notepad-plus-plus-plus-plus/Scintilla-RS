@@ -319,6 +319,13 @@ pub struct Editor {
     wrap_indent_mode: i32,
     /// `SCI_SETWRAPSTARTINDENT` (visual start indent, default 4).
     wrap_start_indent: i32,
+    /// The host-measured font metrics (upstream `vstyle` widths). None
+    /// until the integration supplies them; the width-dependent
+    /// messages keep their documented no-metrics defaults then.
+    width_table: Option<crate::wrap::WidthTable>,
+    /// The wrap width in pixels (upstream `Editor::wrapWidth`, the
+    /// client text area width; supplied by the host window).
+    wrap_width: isize,
     /// `SCI_SETWRAPVISUALFLAGS` (`WrapVisualFlag` bits).
     wrap_visual_flags: i32,
     /// `SCI_SETWRAPVISUALFLAGSLOCATION` bits.
@@ -504,6 +511,8 @@ impl Editor {
             wrap_mode: 0,
             wrap_indent_mode: 0,
             wrap_start_indent: 4,
+            width_table: None,
+            wrap_width: 0,
             wrap_visual_flags: 0,
             wrap_visual_flags_location: 0,
             fold_margin_colour: None,
@@ -563,6 +572,21 @@ impl Editor {
     /// by an edit (upstream `NotifyNeedShown`).
     pub fn take_need_shown(&mut self) -> Vec<(usize, usize)> {
         std::mem::take(&mut self.need_shown)
+    }
+
+    /// Supplies the host font metrics (upstream `vstyle`'s average
+    /// character width, space width, and per-byte advances). Until
+    /// this is called, the width-dependent messages (`SCI_TEXTWIDTH`,
+    /// `SCI_TEXTHEIGHT`, `SCI_WRAPCOUNT`, `SCI_LINESSPLIT`) keep their
+    /// documented no-metrics defaults — a headless engine has no font.
+    pub fn set_char_width_table(&mut self, table: crate::wrap::WidthTable) {
+        self.width_table = Some(table);
+    }
+
+    /// The wrap width in pixels: the client text area's width the host
+    /// window reports (upstream `Editor::wrapWidth`).
+    pub fn set_wrap_width(&mut self, width: isize) {
+        self.wrap_width = width.max(0);
     }
 
     /// Drains the AutoComplete-family notifications
@@ -2488,12 +2512,36 @@ impl Editor {
             }
             GetMarginRight => self.margin_right as isize,
             TextWidth => {
-                // Font metrics need a renderer: 0.
-                0
+                // Upstream `Editor::TextWidth` measures through a
+                // `Surface`; headless the width comes from the host's
+                // supplied font metrics. No table, no font: 0.
+                let Some(table) = &self.width_table else {
+                    return 0;
+                };
+                let bytes = nul_terminated_input(io);
+                let mut x = 0isize;
+                let mut column = 0usize;
+                for &byte in bytes {
+                    if byte == b'\t' {
+                        let next_stop = self.tab_stops.next(wparam, column as i32) as usize;
+                        let next_stop = if next_stop > column {
+                            next_stop
+                        } else {
+                            (column / self.tab_width.max(1) + 1) * self.tab_width.max(1)
+                        };
+                        x += table.width_of(byte) * (next_stop - column) as isize;
+                        column = next_stop;
+                    } else {
+                        x += table.width_of(byte);
+                        column += 1;
+                    }
+                }
+                x
             }
             TextHeight => 0,
             LinesSplit => {
-                // Splitting needs wrap layout: stored target width.
+                // Upstream splits on the wrap width: without host
+                // metrics there is no layout to split by.
                 0
             }
             AllocateLines => {
@@ -2932,7 +2980,37 @@ impl Editor {
                     .set_lines_visible(wparam, lparam.max(0) as usize + 1, false);
                 0
             }
-            WrapCount => self.doc.wrap_count(wparam) as isize,
+            WrapCount => {
+                // Upstream `Editor::WrapCount` lays the line out at the
+                // wrap width and reports its display-line count.
+                // Headless: compute from the host's width table.
+                let Some(table) = &self.width_table else {
+                    return 1;
+                };
+                let Some(mut line_bytes) = self.doc.line_bytes(wparam).ok() else {
+                    return 1;
+                };
+                // The terminator is not layout content.
+                while matches!(line_bytes.last(), Some(b'\n') | Some(b'\r')) {
+                    line_bytes.pop();
+                }
+                let stops = self.tab_stops.stops_for(wparam);
+                let positions =
+                    crate::wrap::byte_positions(&line_bytes, table, self.tab_width, &stops);
+                let params = crate::wrap::WrapParams {
+                    wrap_state: self.wrap_mode,
+                    wrap_width: self.wrap_width,
+                    visual_flags: self.wrap_visual_flags,
+                    indent_mode: self.wrap_indent_mode,
+                    visual_start_indent: self.wrap_start_indent,
+                    indent_size: self.indent,
+                    tab_width: self.tab_width,
+                    tab_stops: stops,
+                    ave_char_width: table.ave_char_width,
+                    space_width: table.space_width,
+                };
+                crate::wrap::wrap_display_lines(&line_bytes, &positions, &params) as isize
+            }
 
             // ---- EOL annotations ----------------------------------------------------
             EolAnnotationSetText => {

@@ -32,6 +32,15 @@ impl TabStops {
         }
     }
 
+    /// The explicit stops registered for `line`, sorted ascending
+    /// (used by the wrap layout's tab expansion).
+    pub fn stops_for(&self, line: usize) -> Vec<usize> {
+        self.per_line
+            .get(&line)
+            .map(|stops| stops.iter().map(|&c| c as usize).collect())
+            .unwrap_or_default()
+    }
+
     /// `SCI_GETNEXTTABSTOP`: the first stop after `column`, else 0.
     pub fn next(&self, line: usize, column: i32) -> i32 {
         self.per_line
