@@ -59,6 +59,14 @@ pub struct StyleDefinition {
     pub hotspot: bool,
     /// `SCI_STYLESETCHECKMONOSPACED` flag.
     pub check_monospaced: bool,
+    /// `SCI_STYLESETVISIBLE` flag (default on).
+    pub visible: bool,
+    /// `SCI_STYLESETCHANGEABLE` flag (default on).
+    pub changeable: bool,
+    /// `SCI_STYLESETSTRETCH` (`FontStretch`).
+    pub stretch: i32,
+    /// `SCI_STYLESETINVISIBLEREPRESENTATION` bytes.
+    pub invisible_representation: Vec<u8>,
 }
 
 impl Default for StyleDefinition {
@@ -77,6 +85,10 @@ impl Default for StyleDefinition {
             weight: WEIGHT_NORMAL,
             hotspot: false,
             check_monospaced: false,
+            visible: true,
+            changeable: true,
+            stretch: 0,
+            invisible_representation: Vec::new(),
         }
     }
 }

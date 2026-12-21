@@ -1840,6 +1840,32 @@ impl Editor {
                 }
             }
 
+            // ---- Style extras ---------------------------------------------------------
+            StyleSetVisible => {
+                self.styles.get_mut(wparam).visible = lparam != 0;
+                0
+            }
+            StyleGetVisible => self.styles.get(wparam).visible as isize,
+            StyleSetChangeable => {
+                self.styles.get_mut(wparam).changeable = lparam != 0;
+                0
+            }
+            StyleGetChangeable => self.styles.get(wparam).changeable as isize,
+            StyleSetInvisibleRepresentation => {
+                self.styles.get_mut(wparam).invisible_representation =
+                    nul_terminated_input(io).to_vec();
+                0
+            }
+            StyleGetInvisibleRepresentation => {
+                io.write_output(&self.styles.get(wparam).invisible_representation) as isize
+            }
+            StyleSetStretch => {
+                self.styles.get_mut(wparam).stretch = lparam as i32;
+                0
+            }
+            StyleGetStretch => self.styles.get(wparam).stretch as isize,
+            StyleGetCharacterSet => self.styles.get(wparam).character_set as isize,
+
             // ---- Undo, target, and selection extras --------------------------------
             SearchAnchor => {
                 self.search_anchor = self.clamp_pos(self.sel.caret() as isize);

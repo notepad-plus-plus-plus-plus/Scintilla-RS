@@ -214,6 +214,10 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Style extras: `SCI_STYLESET/GETVISIBLE` and `CHANGEABLE` (both on by
+  default), `SCI_STYLESET/GETSTRETCH` (`FontStretch` storage),
+  `SCI_STYLESET/GETINVISIBLEREPRESENTATION` (per-style replacement text
+  for hidden styles), and `SCI_STYLEGETCHARACTERSET`.
 - Undo, target, and selection extras: `SCI_SETTARGETRANGE` +
   `SCI_GETTARGETTEXT` (BytesResult read of the target), `SCI_SETSELECTION`
   (caret + anchor in one), `SCI_CHANGESELECTIONMODE` (mode-only flip),
