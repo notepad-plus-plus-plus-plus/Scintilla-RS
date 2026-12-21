@@ -1722,6 +1722,22 @@ impl Editor {
                 }
             }
 
+            // ---- Line visibility and display mapping ------------------------------
+            VisibleFromDocLine => self.doc.display_from_doc(wparam) as isize,
+            DocLineFromVisible => self.doc.doc_from_display(wparam) as isize,
+            ShowLines => {
+                // Upstream SetVisible(start, endInclusive, true).
+                self.doc
+                    .set_lines_visible(wparam, lparam.max(0) as usize + 1, true);
+                0
+            }
+            HideLines => {
+                self.doc
+                    .set_lines_visible(wparam, lparam.max(0) as usize + 1, false);
+                0
+            }
+            WrapCount => self.doc.wrap_count(wparam) as isize,
+
             // ---- EOL annotations ----------------------------------------------------
             EolAnnotationSetText => {
                 self.doc

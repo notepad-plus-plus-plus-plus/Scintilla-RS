@@ -214,6 +214,14 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Line visibility and display mapping: `SCI_SHOWLINES` / `SCI_HIDELINES`
+  (upstream `SetVisible` — an inclusive range recorded independently of
+  folds; showing also expands contracted ancestors like `EnsureVisible`),
+  with `SCI_GETLINEVISIBLE` and `SCI_GETALLLINESVISIBLE` now consulting
+  both fold contraction and direct hides. `SCI_VISIBLEFROMDOCLINE` /
+  `SCI_DOCLINEFROMVISIBLE` map between document and display line
+  (out-of-range display clamps to the last visible line), and
+  `SCI_WRAPCOUNT` (headless: always 1).
 - EOL annotations: a `EolAnnotations` per-line store (in `perline.rs`,
   same shape as standard annotations but independent state, exactly like
   upstream's separate `EOLAnnotation` arrays). `SCI_EOLANNOTATIONSETTEXT`

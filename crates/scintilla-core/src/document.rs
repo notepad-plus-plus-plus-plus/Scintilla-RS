@@ -143,6 +143,7 @@ pub struct Document {
     /// Line annotations (upstream `LineAnnotation`).
     annotations: Annotations,
     eol_annotations: crate::perline::EolAnnotations,
+    hidden_lines: std::collections::BTreeSet<usize>,
     margin_text: crate::margin_text::MarginTextStore,
     /// Annotation display policy (upstream `AnnotationVisible`).
     annotation_visible: i32,
@@ -184,6 +185,7 @@ impl Document {
             decorations: Decorations::new(),
             annotations: Annotations::new(),
             eol_annotations: crate::perline::EolAnnotations::new(),
+            hidden_lines: std::collections::BTreeSet::new(),
             margin_text: crate::margin_text::MarginTextStore::default(),
             annotation_visible: 0,
             markers: LineMarkers::new(),
@@ -1685,12 +1687,75 @@ impl Document {
         (0..self.line_count()).all(|line| self.line_visible(line))
     }
 
+    /// `SCI_SHOWLINES` / `SCI_HIDELINES` (upstream `SetVisible`): marks
+    /// `[start, end)` — upstream takes an inclusive last line — directly
+    /// hidden or shown, independently of folds. Hiding is recorded per
+    /// line; showing also expands every contracted fold ancestor that
+    /// hides any line in the range (upstream semantics).
+    pub fn set_lines_visible(&mut self, start: usize, end: usize, visible: bool) {
+        let last_line = self.line_count().saturating_sub(1);
+        let start = start.min(last_line);
+        // Upstream lParam is the inclusive last line; guard the range.
+        let end_incl = (end.saturating_sub(1)).min(last_line);
+        if visible {
+            for line in start..=end_incl {
+                self.hidden_lines.remove(&line);
+            }
+            // Show implies expanding contracted ancestors (EnsureVisible
+            // behaviour for every line in the range).
+            for line in start..=end_incl {
+                let _ = self.ensure_visible(line);
+            }
+        } else {
+            for line in start..=end_incl {
+                self.hidden_lines.insert(line);
+            }
+        }
+    }
+
+    /// Directly-hidden lines (`SCI_HIDELINES`), tracked separately from
+    /// fold contraction.
+    pub fn directly_hidden(&self, line: usize) -> bool {
+        self.hidden_lines.contains(&line)
+    }
+
+    /// `SCI_VISIBLEFROMDOCLINE`: the display line for `line`, counting
+    /// only visible lines; lines hidden by folds or `SCI_HIDELINES`.
+    pub fn display_from_doc(&self, line: usize) -> usize {
+        let last = line.min(self.line_count().saturating_sub(1));
+        (0..=last)
+            .filter(|l| self.line_visible(*l))
+            .count()
+            .saturating_sub(1)
+    }
+
+    /// `SCI_DOCLINEFROMVISIBLE`: the document line shown at display line
+    /// `display`.
+    pub fn doc_from_display(&self, display: usize) -> usize {
+        let visible_lines: Vec<usize> = (0..self.line_count())
+            .filter(|l| self.line_visible(*l))
+            .collect();
+        visible_lines
+            .get(display)
+            .copied()
+            .unwrap_or_else(|| visible_lines.last().copied().unwrap_or(0))
+    }
+
+    /// `SCI_WRAPCOUNT`: headless engine with no wrap layout: 1 per line.
+    pub fn wrap_count(&self, line: usize) -> usize {
+        let _ = line;
+        1
+    }
+
     /// Whether `line` is visible given the expansion of its ancestor fold
     /// regions (`SCI_GETLINEVISIBLE`).
     ///
     /// This is a document-level approximation: the upstream view also
     /// accounts for display options that do not exist in this engine.
     pub fn line_visible(&self, line: usize) -> bool {
+        if self.hidden_lines.contains(&line) {
+            return false;
+        }
         let mut current = line;
         loop {
             match self.fold_parent(current) {
