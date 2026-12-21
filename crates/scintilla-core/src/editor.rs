@@ -204,6 +204,13 @@ pub struct Editor {
     annotation_style_offset: i32,
     /// The lexer-interface state (`SCI_SETPROPERTY` family).
     lex_state: crate::lexer::LexState,
+    /// `SCI_SETHOTSPOTACTIVEUNDERLINE` flag (default on upstream).
+    hotspot_underline: bool,
+    /// `SCI_SETHOTSPOTSINGLELINE` flag (default on upstream).
+    hotspot_single_line: bool,
+    /// `SCI_SETPRINTWRAPMODE` (`Wrap::Word` maps to Word, else None —
+    /// exactly the upstream clamp).
+    print_wrap_mode: i32,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -349,6 +356,9 @@ impl Editor {
             print_magnification: 0,
             annotation_style_offset: 0,
             lex_state: crate::lexer::LexState::default(),
+            hotspot_underline: true,
+            hotspot_single_line: true,
+            print_wrap_mode: 0,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1705,6 +1715,53 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Print parameters and hotspots --------------------------------------
+            SetHotspotActiveFore => {
+                // Upstream writes the HotSpotActive element; use=0 resets.
+                if wparam != 0 {
+                    self.element_colours
+                        .set(crate::element::ELEMENT_HOTSPOT_ACTIVE, lparam as u32);
+                } else {
+                    self.element_colours
+                        .reset(crate::element::ELEMENT_HOTSPOT_ACTIVE);
+                }
+                0
+            }
+            GetHotspotActiveFore => {
+                self.element_colours
+                    .forced(crate::element::ELEMENT_HOTSPOT_ACTIVE, 0) as isize
+            }
+            SetHotspotActiveBack => {
+                if wparam != 0 {
+                    self.element_colours
+                        .set(crate::element::ELEMENT_HOTSPOT_ACTIVE_BACK, lparam as u32);
+                } else {
+                    self.element_colours
+                        .reset(crate::element::ELEMENT_HOTSPOT_ACTIVE_BACK);
+                }
+                0
+            }
+            GetHotspotActiveBack => {
+                self.element_colours
+                    .forced(crate::element::ELEMENT_HOTSPOT_ACTIVE_BACK, 0) as isize
+            }
+            SetHotspotActiveUnderline => {
+                self.hotspot_underline = wparam != 0;
+                0
+            }
+            GetHotspotActiveUnderline => self.hotspot_underline as isize,
+            SetHotspotSingleLine => {
+                self.hotspot_single_line = wparam != 0;
+                0
+            }
+            GetHotspotSingleLine => self.hotspot_single_line as isize,
+            SetPrintWrapMode => {
+                // Upstream maps Wrap::Word to Word, anything else to None.
+                self.print_wrap_mode = if wparam == 1 { 1 } else { 0 };
+                0
+            }
+            GetPrintWrapMode => self.print_wrap_mode as isize,
 
             // ---- Lexer interface ---------------------------------------------------
             GetLexer => 0,

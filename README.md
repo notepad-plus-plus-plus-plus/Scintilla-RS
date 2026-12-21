@@ -214,6 +214,11 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Print parameters and hotspots: `SCI_SET/GETPRINTWRAPMODE` (upstream
+  clamps to Word or None), `SCI_SET/GETHOTSPOTACTIVEUNDERLINE` and
+  `HOTSPOTSINGLELINE` (both on by default), and the hotspot colours
+  `SCI_SET/GETHOTSPOTACTIVEFORE`/`ACTIVEBACK` written through the element
+  store (`Element::HotSpotActive`/`Back`, `use=0` resets).
 - The lexer-interface surface (`lexer.rs`): the property bag and keyword
   lists the Lexilla-RS instance reads. `SCI_SETPROPERTY` (key and value
   NUL-separated in the input buffer), `SCI_GETPROPERTY`/

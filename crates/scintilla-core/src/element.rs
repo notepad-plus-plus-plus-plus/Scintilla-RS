@@ -24,6 +24,10 @@ pub const ELEMENT_CARET_LINE_BACK: i32 = 50;
 pub const ELEMENT_WHITE_SPACE: i32 = 60;
 /// `Element::WhiteSpaceBack`.
 pub const ELEMENT_WHITE_SPACE_BACK: i32 = 61;
+/// `Element::HotSpotActive`.
+pub const ELEMENT_HOTSPOT_ACTIVE: i32 = 70;
+/// `Element::HotSpotActiveBack`.
+pub const ELEMENT_HOTSPOT_ACTIVE_BACK: i32 = 71;
 /// `Element::FoldLine`.
 pub const ELEMENT_FOLD_LINE: i32 = 80;
 
