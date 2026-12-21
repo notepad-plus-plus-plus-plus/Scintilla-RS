@@ -214,6 +214,13 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Line margin text: a new `margin_text.rs` per-line store implements
+  `SCI_MARGINSETTEXT`/`MARGINGETTEXT` (`BytesResult` convention),
+  `SCI_MARGINSETSTYLE`, `SCI_MARGINSETSTYLES`/`MARGINGETSTYLES` (one
+  style byte per text byte), `SCI_MARGINSET/GETSTYLEOFFSET`, and
+  `SCI_ANNOTATIONSET/GETSTYLEOFFSET`. The store is wired into the
+  document's line-shift paths exactly like markers and annotations, so
+  margin text follows its line across inserts and deletes.
 - Document lifecycle and status: `SCI_SET/GETIDENTIFIER`,
   `SCI_SET/GETSTATUS` (`SC_STATUS_*` storage), `SCI_GETDOCUMENTOPTIONS`
   (0 — no special options), `SCI_ALLOCATE` (reserves line-start capacity

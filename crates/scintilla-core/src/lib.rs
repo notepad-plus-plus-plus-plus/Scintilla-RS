@@ -23,6 +23,7 @@ pub mod editor;
 pub mod element;
 pub mod gapvec;
 pub mod keymap;
+pub mod margin_text;
 pub mod messages;
 pub mod notification;
 pub mod perline;

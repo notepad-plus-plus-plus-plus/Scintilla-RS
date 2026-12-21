@@ -142,6 +142,7 @@ pub struct Document {
     decorations: Decorations,
     /// Line annotations (upstream `LineAnnotation`).
     annotations: Annotations,
+    margin_text: crate::margin_text::MarginTextStore,
     /// Annotation display policy (upstream `AnnotationVisible`).
     annotation_visible: i32,
     /// Hidden-line touch events queued for the host (`SCN_NEEDSHOWN`).
@@ -181,6 +182,7 @@ impl Document {
             pending: Vec::new(),
             decorations: Decorations::new(),
             annotations: Annotations::new(),
+            margin_text: crate::margin_text::MarginTextStore::default(),
             annotation_visible: 0,
             markers: LineMarkers::new(),
             fold_levels: FoldLevels::new(),
@@ -701,6 +703,7 @@ impl Document {
         self.line_states
             .insert_lines(i0, new_starts.len(), inherit_line);
         self.annotations.insert_lines(i0, new_starts.len());
+        self.margin_text.insert_lines(i0, new_starts.len());
         self.fold_expanded.insert_lines(i0, new_starts.len());
         self.line_starts.splice(i0..i0, new_starts.iter().copied());
         let shift_from = i0 + new_starts.len();
@@ -718,6 +721,7 @@ impl Document {
             self.fold_levels.remove_lines(first_slot, count);
             self.line_states.remove_lines(first_slot, count);
             self.annotations.remove_lines(first_slot, count);
+            self.margin_text.delete_lines(first_slot, count);
             self.fold_expanded.remove_lines(first_slot, count);
             self.line_starts.drain(first_slot..first_slot + count);
         }
@@ -1824,6 +1828,41 @@ impl Document {
     /// The number of display lines the annotation spans.
     pub fn annotation_lines(&self, line: usize) -> usize {
         self.annotations.lines(line)
+    }
+
+    /// `SCI_MARGINSETTEXT` (delegates to the store).
+    pub fn margin_set_text(&mut self, line: usize, text: &[u8]) {
+        self.margin_text.set_text(line, text);
+    }
+
+    /// `SCI_MARGINGETTEXT`.
+    pub fn margin_text(&self, line: usize) -> Option<&[u8]> {
+        self.margin_text.text(line)
+    }
+
+    /// `SCI_MARGINSETSTYLE`.
+    pub fn margin_set_style(&mut self, line: usize, style: i32) {
+        self.margin_text.set_style(line, style);
+    }
+
+    /// `SCI_MARGINSETSTYLEOFFSET`.
+    pub fn margin_set_style_offset(&mut self, offset: i32) {
+        self.margin_text.set_style_offset(offset);
+    }
+
+    /// `SCI_MARGINGETSTYLEOFFSET`.
+    pub fn margin_style_offset(&self) -> i32 {
+        self.margin_text.style_offset()
+    }
+
+    /// `SCI_MARGINSETSTYLES`.
+    pub fn margin_set_styles(&mut self, line: usize, styles: &[u8]) {
+        self.margin_text.set_styles(line, styles);
+    }
+
+    /// `SCI_MARGINGETSTYLES`.
+    pub fn margin_styles(&self, line: usize) -> Option<&[u8]> {
+        self.margin_text.styles(line)
     }
 
     pub fn annotation_clear_all(&mut self) {

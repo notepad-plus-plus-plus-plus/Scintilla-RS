@@ -200,6 +200,8 @@ pub struct Editor {
     indentation_guides: i32,
     /// `SCI_SETHIGHLIGHTGUIDE` column.
     highlight_guide: isize,
+    /// `SCI_ANNOTATIONSETSTYLEOFFSET` (rendering offset, stored).
+    annotation_style_offset: i32,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -343,6 +345,7 @@ impl Editor {
             indentation_guides: 0,
             highlight_guide: 0,
             print_magnification: 0,
+            annotation_style_offset: 0,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1699,6 +1702,46 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Margin text and annotation offsets --------------------------------
+            MarginSetText => {
+                self.doc.margin_set_text(wparam, nul_terminated_input(io));
+                0
+            }
+            MarginGetText => match self.doc.margin_text(wparam) {
+                Some(bytes) if !io.output.is_empty() => io.write_output(bytes) as isize,
+                Some(bytes) => bytes.len() as isize,
+                None => 0,
+            },
+            MarginSetStyle => {
+                self.doc.margin_set_style(wparam, lparam as i32);
+                0
+            }
+            MarginSetStyles => {
+                // Upstream: wParam is the line, the styles bytes come from
+                // the buffer (one per text byte, trailing NUL stripped).
+                let mut styles = io.input.to_vec();
+                if styles.last() == Some(&0) {
+                    styles.pop();
+                }
+                self.doc.margin_set_styles(wparam, &styles);
+                0
+            }
+            MarginGetStyles => match self.doc.margin_styles(wparam) {
+                Some(bytes) if !io.output.is_empty() => io.write_output(bytes) as isize,
+                Some(bytes) => bytes.len() as isize,
+                None => 0,
+            },
+            MarginSetStyleOffset => {
+                self.doc.margin_set_style_offset(wparam as i32);
+                0
+            }
+            MarginGetStyleOffset => self.doc.margin_style_offset() as isize,
+            AnnotationSetStyleOffset => {
+                self.annotation_style_offset = wparam as i32;
+                0
+            }
+            AnnotationGetStyleOffset => self.annotation_style_offset as isize,
 
             // ---- Document lifecycle and status ------------------------------------
             SetIdentifier => {
