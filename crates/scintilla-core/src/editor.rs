@@ -251,6 +251,16 @@ pub struct Editor {
     v_scrollbar: bool,
     /// `SCI_SETMARGINOPTIONS` (`MarginOption` bits).
     margin_options: i32,
+    /// `SCI_SETCARETLINEBACKALPHA` (`Alpha`; SC_ALPHA_NOALPHA flips the
+    /// caret-line layer to base, like upstream).
+    caret_line_back_alpha: i32,
+    /// `SCI_SETCARETLINEVISIBLEALWAYS`.
+    caret_line_always: bool,
+    /// `SCI_SETCHARACTERCATEGORYOPTIMIZATION` (stored for the doc's
+    /// character-category cache sizing).
+    character_category_optimization: i32,
+    /// `SCI_SETTABMINIMUMWIDTH` pixels.
+    tab_minimum_width: i32,
     /// `SCI_SETFOCUS` state.
     has_focus: bool,
     /// `SCI_SETCURSOR` (`CursorShape`).
@@ -386,7 +396,7 @@ impl Editor {
             change_history_option: 0,
             overtype: false,
             selection_hidden: false,
-            event_mask: 0,
+            event_mask: 0x7F_FF_FF, // upstream default: EventMaskAll
             autoc: AutoComplete::default(),
             target_vs_start: 0,
             target_vs_end: 0,
@@ -457,6 +467,10 @@ impl Editor {
             h_scrollbar: true,
             v_scrollbar: true,
             margin_options: 0,
+            caret_line_back_alpha: 256,
+            caret_line_always: false,
+            character_category_optimization: 0,
+            tab_minimum_width: 0,
             has_focus: false,
             cursor_shape: -1,
             control_char_symbol: 0,
@@ -1575,6 +1589,8 @@ impl Editor {
     ) -> isize {
         use Message::*;
         match message {
+            Message::None0 => 0,
+
             // ---- Text ------------------------------------------------
             AddText => {
                 let bytes = sized_input(io, wparam);
@@ -2012,6 +2028,51 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- Remaining state -------------------------------------------------------
+            Null => 0,
+            GetModEventMask => self.event_mask as isize,
+            ChooseCaretX => {
+                // Upstream SetLastXChosen: the caret's column becomes
+                // the sticky x for vertical moves. There is no stored
+                // x here (the view owns it headless), so the command
+                // computes nothing persistent — accepted as a no-op.
+                0
+            }
+            SetCaretLineBackAlpha => {
+                self.caret_line_back_alpha = wparam as i32;
+                // NoAlpha (256) drops the caret-line layer to base.
+                if wparam as i32 == 256 {
+                    self.caret_line_layer = 0;
+                } else {
+                    self.caret_line_layer = 1;
+                }
+                0
+            }
+            GetCaretLineBackAlpha => self.caret_line_back_alpha as isize,
+            GetCaretLineVisibleAlways => self.caret_line_always as isize,
+            SetCaretLineVisibleAlways => {
+                self.caret_line_always = wparam != 0;
+                0
+            }
+            GetLineEndTypesActive => self.doc.line_end_types_active() as isize,
+            ChangeLexerState => {
+                // Upstream invalidates the styling range so the lexer
+                // re-runs; headless there is nothing to restyle.
+                let _ = (wparam, lparam);
+                0
+            }
+            SetCharacterCategoryOptimization => {
+                self.character_category_optimization = wparam as i32;
+                0
+            }
+            GetCharacterCategoryOptimization => self.character_category_optimization as isize,
+            SetTabMinimumWidth => {
+                self.tab_minimum_width = wparam as i32;
+                0
+            }
+            GetTabMinimumWidth => self.tab_minimum_width as isize,
+            GetDocPointer => 0,
 
             // ---- Selection serialization and rectangular replace ---------------------
             SetSelectionSerialized => {
@@ -3589,14 +3650,14 @@ impl Editor {
                 self.keymap.assign(
                     pair,
                     crate::messages::Message::from_code(lparam as u32)
-                        .unwrap_or(crate::messages::Message::Null),
+                        .unwrap_or(crate::messages::Message::None0),
                 );
                 0
             }
             ClearCmdKey => {
                 // Upstream clears by assigning Message::Null.
                 let pair = KeyMap::split_wparam(wparam);
-                self.keymap.assign(pair, Message::Null);
+                self.keymap.assign(pair, Message::None0);
                 0
             }
             ClearAllCmdKeys => {
@@ -5086,7 +5147,6 @@ impl Editor {
                 self.doc.end_undo_action();
                 0
             }
-            Null => 0,
         }
     }
 }

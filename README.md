@@ -214,6 +214,18 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Final state surface: `SCI_GETMODEVENTMASK` (the getter for the existing
+  setter; the default is now upstream's `EventMaskAll` = 0x7FFFFF —
+  pure storage, the drain still delivers everything),
+  `SCI_SET/GETCARETLINEBACKALPHA` (`SC_ALPHA_NOALPHA` flips the
+  caret-line layer to base exactly like upstream),
+  `SCI_SET/GETCARETLINEVISIBLEALWAYS`, `SCI_GETLINEENDTYPESACTIVE`
+  (reports the allowed set), `SCI_SET/GETCHARACTERCATEGORYOPTIMIZATION`,
+  `SCI_SET/GETTABMINIMUMWIDTH`, `SCI_CHOOSECARETX` (view-owned sticky x
+  — no-op), `SCI_CHANGELEXERSTATE` (nothing to restyle headless),
+  `SCI_GETDOCPOINTER` (0 across the boundary), and `SCI_NULL` (2172) —
+  the internal zero value was renamed `None0` so upstream's real Null
+  message could take its number.
 - Selection serialization: the upstream wire format (`R`/`L`/`T` mode
   prefix, `#main,` when the main index is non-zero, then
   `anchor[-caret]` pairs with `v<virtualspace>` suffixes) for both

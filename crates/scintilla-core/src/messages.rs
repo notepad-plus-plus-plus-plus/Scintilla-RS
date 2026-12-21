@@ -14,7 +14,9 @@
 #[repr(u32)]
 #[non_exhaustive]
 pub enum Message {
-    Null = 0,
+    /// The zero value: an unbound/absent message (my internal zero;
+    /// upstream's `SCI_NULL` message is 2172).
+    None0 = 0,
     AddText = 2001,
     InsertText = 2003,
     ClearAll = 2004,
@@ -160,6 +162,22 @@ pub enum Message {
     GetCopySeparator = 2812,
     SetPasteConvertEndings = 2467,
     GetPasteConvertEndings = 2468,
+    // ---- Remaining state ---------------------------------------------------------------
+    Null = 2172,
+    GetModEventMask = 2378,
+    ChooseCaretX = 2399,
+    SetCaretLineBackAlpha = 2470,
+    GetCaretLineBackAlpha = 2471,
+    GetCaretLineVisibleAlways = 2654,
+    SetCaretLineVisibleAlways = 2655,
+    GetLineEndTypesActive = 2658,
+    ChangeLexerState = 2617,
+    SetCharacterCategoryOptimization = 2720,
+    GetCharacterCategoryOptimization = 2721,
+    SetTabMinimumWidth = 2724,
+    GetTabMinimumWidth = 2725,
+    GetDocPointer = 2357,
+
     // ---- Selection serialization and rectangular replace -------------------------------
     SetSelectionSerialized = 2784,
     GetSelectionSerialized = 2785,
@@ -1079,6 +1097,20 @@ impl Message {
         Message::GetCopySeparator,
         Message::SetPasteConvertEndings,
         Message::GetPasteConvertEndings,
+        Message::Null,
+        Message::GetModEventMask,
+        Message::ChooseCaretX,
+        Message::SetCaretLineBackAlpha,
+        Message::GetCaretLineBackAlpha,
+        Message::GetCaretLineVisibleAlways,
+        Message::SetCaretLineVisibleAlways,
+        Message::GetLineEndTypesActive,
+        Message::ChangeLexerState,
+        Message::SetCharacterCategoryOptimization,
+        Message::GetCharacterCategoryOptimization,
+        Message::SetTabMinimumWidth,
+        Message::GetTabMinimumWidth,
+        Message::GetDocPointer,
         Message::SetSelectionSerialized,
         Message::GetSelectionSerialized,
         Message::ReplaceRectangular,
@@ -1698,6 +1730,7 @@ impl Message {
     /// Upstream name, used for diagnostics.
     pub fn name(self) -> &'static str {
         match self {
+            Self::None0 => "(none)",
             Self::AddText => "SCI_ADDTEXT",
             Self::InsertText => "SCI_INSERTTEXT",
             Self::ClearAll => "SCI_CLEARALL",
@@ -1896,6 +1929,19 @@ impl Message {
             Self::GetCopySeparator => "SCI_GETCOPYSEPARATOR",
             Self::SetPasteConvertEndings => "SCI_SETPASTECONVERTENDINGS",
             Self::GetPasteConvertEndings => "SCI_GETPASTECONVERTENDINGS",
+            Self::GetModEventMask => "SCI_GETMODEVENTMASK",
+            Self::ChooseCaretX => "SCI_CHOOSECARETX",
+            Self::SetCaretLineBackAlpha => "SCI_SETCARETLINEBACKALPHA",
+            Self::GetCaretLineBackAlpha => "SCI_GETCARETLINEBACKALPHA",
+            Self::GetCaretLineVisibleAlways => "SCI_GETCARETLINEVISIBLEALWAYS",
+            Self::SetCaretLineVisibleAlways => "SCI_SETCARETLINEVISIBLEALWAYS",
+            Self::GetLineEndTypesActive => "SCI_GETLINEENDTYPESACTIVE",
+            Self::ChangeLexerState => "SCI_CHANGELEXERSTATE",
+            Self::SetCharacterCategoryOptimization => "SCI_SETCHARACTERCATEGORYOPTIMIZATION",
+            Self::GetCharacterCategoryOptimization => "SCI_GETCHARACTERCATEGORYOPTIMIZATION",
+            Self::SetTabMinimumWidth => "SCI_SETTABMINIMUMWIDTH",
+            Self::GetTabMinimumWidth => "SCI_GETTABMINIMUMWIDTH",
+            Self::GetDocPointer => "SCI_GETDOCPOINTER",
             Self::SetSelectionSerialized => "SCI_SETSELECTIONSERIALIZED",
             Self::GetSelectionSerialized => "SCI_GETSELECTIONSERIALIZED",
             Self::ReplaceRectangular => "SCI_REPLACERECTANGULAR",

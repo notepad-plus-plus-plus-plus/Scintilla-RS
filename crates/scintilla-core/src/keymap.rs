@@ -59,7 +59,7 @@ impl KeyMap {
     /// Upstream `Find`: the command bound to the pair, or
     /// `Message::Null` (0) when unbound.
     pub fn find(&self, key: KeyModifiers) -> Message {
-        self.kmap.get(&key).copied().unwrap_or(Message::Null)
+        self.kmap.get(&key).copied().unwrap_or(Message::None0)
     }
 
     /// Upstream `Clear`: removes every binding.
@@ -94,7 +94,7 @@ mod tests {
             key: 65,
             modifiers: 2,
         }; // Ctrl+A
-        assert_eq!(map.find(pair), Message::Null, "unbound is Null");
+        assert_eq!(map.find(pair), Message::None0, "unbound is the zero message");
         map.assign(pair, Message::SelectAll);
         assert_eq!(map.find(pair), Message::SelectAll);
         // A different modifier combination is a different binding.
@@ -103,7 +103,7 @@ mod tests {
                 key: 65,
                 modifiers: 0
             }),
-            Message::Null
+            Message::None0
         );
         assert_eq!(map.len(), 1);
         map.clear();

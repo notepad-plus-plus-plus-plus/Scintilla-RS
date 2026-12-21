@@ -801,6 +801,13 @@ impl Document {
         self.line_end_types_allowed = types;
     }
 
+    /// `SCI_GETLINEENDTYPESACTIVE`: the line-end types currently
+    /// recognised in the document (the allowed set is stored; a pure
+    /// UTF-8 document reports it straight back).
+    pub fn line_end_types_active(&self) -> u32 {
+        self.line_end_types_allowed
+    }
+
     /// `SCI_GETLINEENDTYPESALLOWED`.
     pub fn line_end_types_allowed(&self) -> u32 {
         self.line_end_types_allowed
