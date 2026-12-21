@@ -1626,6 +1626,61 @@ impl Editor {
                 }
             }
 
+            // ---- Styled text retrieval -------------------------------------------
+            GetStyledText | GetStyledTextFull => {
+                // Upstream `Sci_TextRange`-shaped input (the character
+                // range), then interleaved byte/style pairs written to the
+                // output buffer with a doubled NUL terminator.
+                let full = message == Message::GetStyledTextFull;
+                let (start, end) = if full {
+                    crate::structs::parse_char_range_full(io.input).unwrap_or((0, 0))
+                } else {
+                    crate::structs::parse_char_range32(io.input).unwrap_or((0, 0))
+                };
+                let len = self.doc.len();
+                let end = if end < 0 {
+                    len
+                } else {
+                    (end.min(len as isize)) as usize
+                };
+                let start = start.min(end);
+                let mut styled = Vec::with_capacity((end - start) * 2 + 2);
+                for i in start..end {
+                    styled.push(self.doc.byte_at(i));
+                    styled.push(self.doc.style_at(i));
+                }
+                // Upstream writes the doubled NUL terminator and returns
+                // `iPlace`: the byte/style pair count, terminators excluded.
+                let pair_count = styled.len();
+                styled.push(0);
+                styled.push(0);
+                io.write_output(&styled);
+                pair_count as isize
+            }
+            GetStyleIndexAt => {
+                let pos = self.clamp_pos(wparam as isize);
+                if pos >= self.doc.len() {
+                    0
+                } else {
+                    self.doc.style_at(pos) as isize
+                }
+            }
+            SetStylingEx => {
+                // Upstream: wParam bytes of style data from the buffer,
+                // applied from the current styling position.
+                self.doc.set_styling_ex(sized_input(io, wparam));
+                0
+            }
+            SetLineEndTypesAllowed => {
+                self.doc.set_line_end_types_allowed(wparam as u32);
+                0
+            }
+            GetLineEndTypesAllowed => self.doc.line_end_types_allowed() as isize,
+            GetLineEndTypesSupported => {
+                // Only UTF-8 is supported: no Unicode line-end types.
+                0
+            }
+
             // ---- Marker extras and representations ------------------------------
             MarkerSetBackSelected => {
                 self.marker_defs.get_mut(wparam).back_selected = lparam as u32;

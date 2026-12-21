@@ -214,6 +214,15 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Styled text retrieval: `SCI_GETSTYLEDTEXT` (2015) /
+  `SCI_GETSTYLEDTEXTFULL` (2778) with the upstream `Sci_TextRange` input
+  layout and interleaved byte/style pair output terminated by a doubled
+  NUL, returning the pair count like upstream `iPlace`;
+  `SCI_GETSTYLEINDEXAT` (0 at or past the end), `SCI_SETSTYLINGEX`
+  (applies a byte-per-position style buffer from the current styling
+  position), and the line-end type storage (`SCI_SET/GETLINEENDTYPESALLOWED`
+  stored; `SCI_GETLINEENDTYPESSUPPORTED` reports 0 — this UTF-8 engine
+  supports no Unicode line-end conversions).
 - Marker appearance extras and character representations: the marker
   table gains `SCI_MARKERSETBACKSELECTED`, the translucent colour setters
   (`SCI_MARKERSETFORE/BACK/BACKSELECTEDTRANSLUCENT`),

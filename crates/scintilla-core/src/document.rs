@@ -152,6 +152,9 @@ pub struct Document {
     line_states: LineStates,
     fold_expanded: FoldExpanded,
     eol_mode: EolMode,
+    /// `SCI_SETLINEENDTYPESALLOWED` bits (stored; Unicode line ends are
+    /// not supported by this UTF-8 engine).
+    line_end_types_allowed: u32,
     /// Per-position change history (upstream `ChangeHistory`), tracked only
     /// while enabled.
     change_history: ChangeHistory,
@@ -185,6 +188,7 @@ impl Document {
             fold_expanded: FoldExpanded::new(),
             pending_need_shown: Vec::new(),
             eol_mode: EolMode::default(),
+            line_end_types_allowed: 0,
             change_history: ChangeHistory::default(),
             read_only: false,
             undo: UndoStack::new(),
@@ -762,6 +766,28 @@ impl Document {
 
     /// Applies `style` to `length` bytes from the styling cursor
     /// (`SCI_SETSTYLING`).
+    /// `SCI_SETSTYLINGEX`: applies a byte-per-position style buffer from
+    /// the current styling position (upstream `Document::SetStyles`).
+    pub fn set_styling_ex(&mut self, styles: &[u8]) {
+        let length = styles
+            .len()
+            .min(self.len().saturating_sub(self.styling_pos));
+        for &style in styles.iter().take(length) {
+            self.set_styling(1, style);
+        }
+    }
+
+    /// `SCI_SETLINEENDTYPESALLOWED` (stored; only UTF-8 here, so no
+    /// line-end conversions happen).
+    pub fn set_line_end_types_allowed(&mut self, types: u32) {
+        self.line_end_types_allowed = types;
+    }
+
+    /// `SCI_GETLINEENDTYPESALLOWED`.
+    pub fn line_end_types_allowed(&self) -> u32 {
+        self.line_end_types_allowed
+    }
+
     pub fn set_styling(&mut self, length: usize, style: u8) {
         let length = length.min(self.len().saturating_sub(self.styling_pos));
         if length > 0 {
