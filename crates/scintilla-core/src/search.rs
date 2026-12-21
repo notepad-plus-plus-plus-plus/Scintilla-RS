@@ -49,39 +49,166 @@ impl std::fmt::Display for SearchError {
     }
 }
 
-/// First index in `hay` where `needle` occurs, honouring ASCII case folding.
+/// First index in `hay` where `needle` occurs. With `match_case` the
+/// bytes compare exactly; otherwise the comparison folds case —
+/// ASCII through the byte table, and Unicode through the full
+/// `CaseConvert` fold (upstream `CaseFolderUnicode`), so `straße`
+/// matches `STRASSE` and `µ` matches `μ`. The fold can change byte
+/// lengths (ß -> ss), so the case-insensitive path folds both buffers
+/// incrementally while tracking where each folded byte came from.
 fn find_literal(hay: &[u8], needle: &[u8], match_case: bool) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
     }
-    if needle.len() > hay.len() {
-        return None;
-    }
     if match_case {
         return hay.windows(needle.len()).position(|w| w == needle);
     }
-    let fold = |b: u8| b.to_ascii_lowercase();
-    let first = fold(needle[0]);
-    let mut start = 0;
-    while start + needle.len() <= hay.len() {
-        let candidate = hay[start..]
-            .iter()
-            .position(|&b| fold(b) == first)
-            .map(|offset| start + offset)?;
-        if candidate + needle.len() > hay.len() {
+    let hay_ascii = hay.iter().all(|&b| b < 0x80);
+    let needle_ascii = needle.iter().all(|&b| b < 0x80);
+    if hay_ascii && needle_ascii {
+        // Pure ASCII: byte folding is exact and fastest.
+        let fold = |b: u8| b.to_ascii_lowercase();
+        let first = fold(needle[0]);
+        let mut start = 0;
+        while start + needle.len() <= hay.len() {
+            let candidate = hay[start..]
+                .iter()
+                .position(|&b| fold(b) == first)
+                .map(|offset| start + offset)?;
+            if candidate + needle.len() > hay.len() {
+                start = candidate + 1;
+                continue;
+            }
+            if hay[candidate..candidate + needle.len()]
+                .iter()
+                .zip(needle.iter())
+                .all(|(a, b)| fold(*a) == fold(*b))
+            {
+                return Some(candidate);
+            }
             start = candidate + 1;
-            continue;
         }
-        if hay[candidate..candidate + needle.len()]
-            .iter()
-            .zip(needle.iter())
-            .all(|(a, b)| fold(*a) == fold(*b))
-        {
-            return Some(candidate);
-        }
-        start = candidate + 1;
+        return None;
     }
-    None
+    // Unicode path: fold one character at a time over the hay,
+    // keeping the source offset of every folded byte. The needle is
+    // folded whole (its folded form is what the hay must contain).
+    let folded_needle = crate::charcase::convert(needle, crate::charcase::CaseConversion::Fold);
+    if folded_needle.is_empty() {
+        return None;
+    }
+    let mut folded_hay = Vec::with_capacity(hay.len());
+    let mut offsets = Vec::with_capacity(hay.len());
+    let mut i = 0;
+    while i < hay.len() {
+        // Fold the character starting at i (or the single byte when it
+        // has no mapping).
+        let mut j = i;
+        let mut advanced = false;
+        for &(orig, fold, _, _) in crate::casetables::COMPLEX {
+            if hay[i..].starts_with(orig) {
+                folded_hay.extend_from_slice(fold);
+                for _ in 0..fold.len() {
+                    offsets.push(i);
+                }
+                j = i + orig.len();
+                advanced = true;
+                break;
+            }
+        }
+        if !advanced {
+            let (cp, len) = match decode_seq(hay, i) {
+                Some(pair) => pair,
+                None => (hay[i] as u32, 1),
+            };
+            match crate::charcase::fold_codepoint(cp) {
+                Some(mapped) => {
+                    encode_cp(mapped, &mut folded_hay);
+                    for _ in 0..encoded_len(mapped) {
+                        offsets.push(i);
+                    }
+                }
+                None => {
+                    folded_hay.extend_from_slice(&hay[i..i + len]);
+                    for _ in 0..len {
+                        offsets.push(i);
+                    }
+                }
+            }
+            j = i + len;
+        }
+        i = j;
+    }
+    // Byte search over the folded pair; map the match start back
+    // through the offset table.
+    folded_hay
+        .windows(folded_needle.len())
+        .position(|w| w == folded_needle)
+        .and_then(|pos| offsets.get(pos).copied())
+}
+
+/// Decodes one UTF-8 sequence (upstream `UnicodeFromUTF8`); leads that
+/// are really continuation bytes return None so the caller treats the
+/// byte as opaque.
+fn decode_seq(bytes: &[u8], i: usize) -> Option<(u32, usize)> {
+    let b0 = *bytes.get(i)?;
+    match b0 {
+        0x00..=0x7F => Some((b0 as u32, 1)),
+        0xC0..=0xDF => {
+            let b1 = *bytes.get(i + 1)?;
+            Some((((b0 & 0x1F) as u32) << 6 | (b1 & 0x3F) as u32, 2))
+        }
+        0xE0..=0xEF => {
+            let b1 = *bytes.get(i + 1)?;
+            let b2 = *bytes.get(i + 2)?;
+            Some((
+                ((b0 & 0x0F) as u32) << 12 | ((b1 & 0x3F) as u32) << 6 | (b2 & 0x3F) as u32,
+                3,
+            ))
+        }
+        0xF0..=0xF7 => {
+            let b1 = *bytes.get(i + 1)?;
+            let b2 = *bytes.get(i + 2)?;
+            let b3 = *bytes.get(i + 3)?;
+            Some((
+                ((b0 & 0x07) as u32) << 18
+                    | ((b1 & 0x3F) as u32) << 12
+                    | ((b2 & 0x3F) as u32) << 6
+                    | (b3 & 0x3F) as u32,
+                4,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Encodes a code point as UTF-8.
+fn encode_cp(cp: u32, out: &mut Vec<u8>) {
+    if cp < 0x80 {
+        out.push(cp as u8);
+    } else if cp < 0x800 {
+        out.push(0xC0 | (cp >> 6) as u8);
+        out.push(0x80 | (cp & 0x3F) as u8);
+    } else if cp < 0x10000 {
+        out.push(0xE0 | (cp >> 12) as u8);
+        out.push(0x80 | ((cp >> 6) & 0x3F) as u8);
+        out.push(0x80 | (cp & 0x3F) as u8);
+    } else {
+        out.push(0xF0 | (cp >> 18) as u8);
+        out.push(0x80 | ((cp >> 12) & 0x3F) as u8);
+        out.push(0x80 | ((cp >> 6) & 0x3F) as u8);
+        out.push(0x80 | (cp & 0x3F) as u8);
+    }
+}
+
+/// UTF-8 length of an encoded code point.
+fn encoded_len(cp: u32) -> usize {
+    match cp {
+        0..=0x7F => 1,
+        0x80..=0x7FF => 2,
+        0x800..=0xFFFF => 3,
+        _ => 4,
+    }
 }
 
 /// Boundary check for whole-word / word-start flags.

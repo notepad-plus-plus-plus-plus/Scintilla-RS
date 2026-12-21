@@ -862,8 +862,10 @@ impl Editor {
     }
 
     /// Upstream `ChangeCaseOfSelection` for the main range. Case mapping is
-    /// ASCII-exact; non-ASCII bytes are left unchanged (the upstream Unicode
-    /// case tables are not ported).
+    /// Unicode-aware (upstream `CaseConvert.cxx` tables, ported in
+    /// `charcase.rs`): handles Latin-1, Greek, Cyrillic, and the
+    /// length-changing cases (ß -> SS); bytes with no mapping pass
+    /// through unchanged.
     fn change_case_of_selection(&mut self, upper: bool) {
         let range = self.sel.range_main();
         if range.is_empty() {
@@ -874,31 +876,44 @@ impl Editor {
             Ok(text) => text,
             Err(_) => return,
         };
-        let mapped: Vec<u8> = text
-            .iter()
-            .map(|&b| match (upper, b) {
-                (true, b'a'..=b'z') => b - 32,
-                (false, b'A'..=b'Z') => b + 32,
-                _ => b,
-            })
-            .collect();
+        let conversion = if upper {
+            crate::charcase::CaseConversion::Upper
+        } else {
+            crate::charcase::CaseConversion::Lower
+        };
+        let mapped = crate::charcase::convert(&text, conversion);
         if mapped == text {
             return;
         }
-        // Trim the common prefix and suffix; the replacement only touches the
-        // differing middle. Length is preserved (byte-for-byte mapping).
+        // Trim the common prefix and suffix; the replacement only
+        // touches the differing middle. The trims land on UTF-8
+        // character boundaries — a shared leading continuation byte
+        // (e.g. a↔A inside a two-byte sequence) must not split a
+        // character, so walk the prefix back to its lead byte and only
+        // keep a suffix whose bytes align from both ends.
         let mut prefix = 0;
-        while prefix < text.len() && text[prefix] == mapped[prefix] {
+        while prefix < text.len() && prefix < mapped.len() && text[prefix] == mapped[prefix] {
             prefix += 1;
+        }
+        while prefix > 0 && (text[prefix] & 0xC0) == 0x80 {
+            prefix -= 1;
         }
         let mut suffix = 0;
         while suffix < text.len() - prefix
+            && suffix < mapped.len() - prefix
             && text[text.len() - 1 - suffix] == mapped[mapped.len() - 1 - suffix]
         {
             suffix += 1;
         }
-        let middle =
-            String::from_utf8(mapped[prefix..mapped.len() - suffix].to_vec()).unwrap_or_default();
+        while suffix > 0 && (text[text.len() - suffix] & 0xC0) == 0x80 {
+            suffix -= 1;
+        }
+        let middle_slice = &mapped[prefix..mapped.len() - suffix];
+        let middle = String::from_utf8(middle_slice.to_vec()).unwrap_or_else(|_| {
+            // Cannot happen with the aligned trims, but never fall
+            // back to an empty edit: keep the full mapping instead.
+            String::from_utf8_lossy(&mapped).into_owned()
+        });
         self.doc.begin_undo_action();
         let _ = self
             .doc

@@ -15,7 +15,9 @@
 //! - [`gapvec`] — the gap buffer primitive used for text and style storage.
 
 pub mod autoc;
+pub mod casetables;
 pub mod change_history;
+pub mod charcase;
 pub mod charclass;
 pub mod decorations;
 pub mod document;

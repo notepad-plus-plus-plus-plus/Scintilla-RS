@@ -80,10 +80,16 @@ fn case_conversion_maps_ascii() {
     assert_eq!(send(&mut ed, 2145, 0, 0), 7);
     send(&mut ed, 2340, 0, 0); // LowerCase
     assert_eq!(text_of(&mut ed), "hello w\u{f6}rld");
-    // Non-ASCII bytes stay untouched when selected alone.
-    send(&mut ed, 2160, 7, 10); // "ö" + "r" — the ö is two bytes
+    // Non-ASCII now maps through the Unicode tables: ö -> Ö. The
+    // selection starts at the 'w' (position 6; ö is two bytes at
+    // 7..9).
+    send(&mut ed, 2160, 6, 10); // "w" + "ö" + "r"
     send(&mut ed, 2341, 0, 0);
-    assert_eq!(text_of(&mut ed), "hello w\u{f6}Rld");
+    assert_eq!(text_of(&mut ed), "hello W\u{d6}Rld");
+    // And back down.
+    send(&mut ed, 2160, 6, 10);
+    send(&mut ed, 2340, 0, 0);
+    assert_eq!(text_of(&mut ed), "hello w\u{f6}rld");
 }
 
 #[test]
