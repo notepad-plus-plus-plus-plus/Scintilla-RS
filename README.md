@@ -214,6 +214,14 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- The lexer-interface surface (`lexer.rs`): the property bag and keyword
+  lists the Lexilla-RS instance reads. `SCI_SETPROPERTY` (key and value
+  NUL-separated in the input buffer), `SCI_GETPROPERTY`/
+  `GETPROPERTYEXPANDED`, `SCI_GETPROPERTYINT` (trimmed parse with a
+  default), `SCI_SETKEYWORDS` (word lists 0..=8, crate-API readable),
+  `SCI_GETLEXER` (0 — no lexer attached in the pure engine),
+  `SCI_COLOURISE` (no-op: styling is host-driven through
+  StartStyling/SetStyling), and `SCI_GETLEXERLANGUAGE`.
 - Line margin text: a new `margin_text.rs` per-line store implements
   `SCI_MARGINSETTEXT`/`MARGINGETTEXT` (`BytesResult` convention),
   `SCI_MARGINSETSTYLE`, `SCI_MARGINSETSTYLES`/`MARGINGETSTYLES` (one

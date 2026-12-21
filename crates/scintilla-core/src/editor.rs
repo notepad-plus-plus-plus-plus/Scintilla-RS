@@ -202,6 +202,8 @@ pub struct Editor {
     highlight_guide: isize,
     /// `SCI_ANNOTATIONSETSTYLEOFFSET` (rendering offset, stored).
     annotation_style_offset: i32,
+    /// The lexer-interface state (`SCI_SETPROPERTY` family).
+    lex_state: crate::lexer::LexState,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -346,6 +348,7 @@ impl Editor {
             highlight_guide: 0,
             print_magnification: 0,
             annotation_style_offset: 0,
+            lex_state: crate::lexer::LexState::default(),
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1701,6 +1704,49 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Lexer interface ---------------------------------------------------
+            GetLexer => 0,
+            Colourise => {
+                // Pure engine: styling is driven by the host through the
+                // StartStyling/SetStyling surface; colourise is a no-op.
+                0
+            }
+            SetProperty => {
+                // Key and value arrive NUL-separated in the input buffer.
+                let raw = io.input;
+                if let Some(pos) = raw.iter().position(|&b| b == 0) {
+                    let (key, rest) = raw.split_at(pos);
+                    let mut value = rest.get(1..).unwrap_or(&[]);
+                    if value.last() == Some(&0) {
+                        value = &value[..value.len() - 1];
+                    }
+                    self.lex_state.set_prop(
+                        &String::from_utf8_lossy(key),
+                        &String::from_utf8_lossy(value),
+                    );
+                }
+                0
+            }
+            SetKeyWords => {
+                let words = nul_terminated_input(io);
+                self.lex_state
+                    .set_keywords(wparam, &String::from_utf8_lossy(words));
+                0
+            }
+            GetProperty | GetPropertyExpanded => {
+                let key = nul_terminated_input(io);
+                let value = self.lex_state.prop(&String::from_utf8_lossy(key));
+                io.write_output(value.as_bytes()) as isize
+            }
+            GetPropertyInt => {
+                let key = nul_terminated_input(io);
+                self.lex_state
+                    .prop_int(&String::from_utf8_lossy(key), lparam as i32) as isize
+            }
+            GetLexerLanguage => {
+                io.write_output(self.lex_state.lexer_language().as_bytes()) as isize
             }
 
             // ---- Margin text and annotation offsets --------------------------------
