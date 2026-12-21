@@ -310,6 +310,9 @@ pub struct Editor {
     phases_draw: i32,
     /// `SCI_SETFONTQUALITY` bits stored in `extraFontFlag`.
     font_quality: i32,
+    /// `DocumentOption` bits from `SCI_CREATEDOCUMENT` (upstream
+    /// `pdoc->Options()`): `StylesNone` 0x1, `TextLarge` 0x100.
+    document_options: i32,
     /// Character representations (`SCI_SETREPRESENTATION` family).
     representations: crate::representation::Representations,
     /// `SCI_SETWRAPMODE` (`Wrap`: none/word/char/whitespace).
@@ -524,6 +527,7 @@ impl Editor {
             technology: 0,
             phases_draw: 1,
             font_quality: 0,
+            document_options: 0,
             representations: crate::representation::Representations::default(),
             wrap_mode: 0,
             wrap_indent_mode: 0,
@@ -2823,7 +2827,7 @@ impl Editor {
                 self.ime_interaction = wparam as i32;
                 0
             }
-            GetFontQuality => 0,
+            GetFontQuality => self.font_quality as isize,
             SetPositionCache => {
                 self.position_cache = wparam as i32;
                 0
@@ -3205,11 +3209,23 @@ impl Editor {
             ReleaseAllExtendedStyles => 0,
             AllocateExtendedStyles => 0,
             AddUndoAction => {
-                // Upstream: a container step in the undo stack. The
-                // existing push path takes (pos, MayCoalesce); the
-                // container action keeps the pos for host mapping.
-                let pos = self.clamp_pos(wparam as isize);
-                self.doc.push_undo_action(1, pos);
+                // Upstream `CellBuffer::AddUndoAction(token,
+                // mayCoalesce)`: a container step whose token the
+                // host reads back through `SCI_GETUNDOACTIONPOSITION`.
+                // The token is opaque upstream — never clamped to the
+                // document length (a container action may carry any
+                // host value) — and `UndoFlags::MayCoalesce` (lparam
+                // bit 0) decides whether it merges with the next edit.
+                let may_coalesce = lparam & 1 != 0;
+                self.doc.push_undo_action(
+                    crate::undo::ACTION_CONTAINER as u32
+                        | if may_coalesce {
+                            crate::undo::COALESCE_FLAG
+                        } else {
+                            0
+                        },
+                    wparam,
+                );
                 0
             }
             GetCharacterPointer => 0,
@@ -3647,9 +3663,12 @@ impl Editor {
                 0
             }
             GetIdentifier => self.identifier,
-            GetDocumentOptions => 0,
+            GetDocumentOptions => self.document_options as isize,
             CreateDocument => {
-                // Single-document engine: create is counted, not switched.
+                // Single-document engine: create is counted, not
+                // switched. The DocumentOption bits (upstream
+                // `pdoc->Options()`) are stored for the getter.
+                self.document_options = wparam as i32;
                 self.created_docs += 1;
                 self.created_docs as isize
             }

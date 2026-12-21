@@ -214,6 +214,21 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Small-surface fidelity batch: `SCI_ADDUNDOACTION` now carries
+  upstream's exact contract — the token is opaque (never clamped to
+  the document length; a container action may carry any host value)
+  and `UndoFlags::MayCoalesce` (lparam bit 0) flows through to the
+  container step, so `SCI_GETUNDOACTIONTYPE` reports
+  `SC_UNDOACTION_CONTAINER` with the coalesce bit exactly like
+  `CellBuffer::AddUndoAction`; `SCI_GETFONTQUALITY` reports the
+  stored value (the setter had been writing it but the getter
+  returned a hardcoded 0); `SCI_CREATEDOCUMENT` stores its
+  `DocumentOption` bits (`StylesNone` 0x1, `TextLarge` 0x100) and
+  `SCI_GETDOCUMENTOPTIONS` reports them (upstream `pdoc->Options()`).
+  A message-coverage sweep confirmed all 819 upstream messages are
+  implemented (the nine apparent gaps were the engine's
+  `EolAnnotation*` spellings of the upstream
+  `SCI_EOLANNOTATION*` names).
 - Per-style font metrics (upstream `vs.styles[style]`'s fonts): the
   host supplies one width table per style through
   `Editor::set_style_width_table`; `SCI_TEXTWIDTH` measures with the
