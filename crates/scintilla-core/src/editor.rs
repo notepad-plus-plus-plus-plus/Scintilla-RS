@@ -1528,6 +1528,51 @@ impl Editor {
                 }
             }
 
+            // ---- Undo action inspection -----------------------------------
+            GetUndoSequence => self.doc.undo_sequence_depth(),
+            GetUndoActions => self.doc.undo_action_count(),
+            SetUndoSavePoint => {
+                self.doc.set_undo_save_point_action(wparam as isize);
+                0
+            }
+            GetUndoSavePoint => self.doc.undo_save_point_action(),
+            SetUndoDetach => {
+                self.doc.set_undo_detach(wparam as isize);
+                0
+            }
+            GetUndoDetach => self.doc.undo_detach(),
+            SetUndoTentative => {
+                self.doc.set_undo_tentative(wparam as isize);
+                0
+            }
+            GetUndoTentative => self.doc.undo_tentative(),
+            SetUndoCurrent => {
+                self.doc.set_undo_current(wparam as isize);
+                0
+            }
+            GetUndoCurrent => self.doc.undo_current(),
+            PushUndoActionType => {
+                self.doc
+                    .push_undo_action(wparam as u32, self.clamp_pos(lparam));
+                0
+            }
+            ChangeLastUndoActionText => {
+                let bytes = sized_input(io, wparam).to_vec();
+                (self.doc.change_last_undo_action_text(&bytes)) as isize
+            }
+            GetUndoActionType => self.doc.undo_action_type(wparam as isize),
+            GetUndoActionPosition => self.doc.undo_action_position(wparam as isize),
+            GetUndoActionText => {
+                // Upstream `BytesResult(lParam, text)`: no output buffer
+                // means the caller asked for the length.
+                let text = self.doc.undo_action_text(wparam as isize);
+                match text {
+                    Some(bytes) if !io.output.is_empty() => io.write_output(bytes) as isize,
+                    Some(bytes) => bytes.len() as isize,
+                    None => 0,
+                }
+            }
+
             // ---- Style, margin, and marker definitions --------------------
             MarkerDefine => {
                 self.marker_defs.get_mut(wparam).symbol = lparam as i32;

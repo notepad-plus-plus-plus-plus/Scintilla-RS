@@ -214,6 +214,21 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- The undo-actions inspection API (upstream `UndoHistory`): a new
+  `Step::Container` variant models `SCI_PUSHUNDOACTIONTYPE` host markers
+  (type bits `0xFF`, coalesce bit `0x100`) with `SCI_CHANGELASTUNDOACTIONTEXT`
+  text attachment; action-space is flattened so `BeginUndoAction` group
+  members count individually. `SCI_GETUNDOSEQUENCE` (open group depth),
+  `SCI_GETUNDOACTIONS`, `SCI_GETUNDOACTIONTYPE` (insert/remove/container,
+  deletes report `remove | coalesceFlag` like upstream's stored
+  `mayCoalesce`), `SCI_GETUNDOACTIONPOSITION`, `SCI_GETUNDOACTIONTEXT`
+  (`BytesResult` convention: empty output buffer returns the length), the
+  `SCI_SET/GETUNDOSAVEPOINT`, `SCI_SET/GETUNDODETACH`,
+  `SCI_SET/GETUNDOTENTATIVE` markers (`-1` clears), and
+  `SCI_SET/GETUNDOCURRENT` — rewinding moves the history cursor without
+  dropping recorded actions, leaving them redoable like upstream
+  `UndoHistory::SetCurrent`. Container actions carry no text: undo and redo
+  step through them as boundaries.
 - Style, margin, and marker definition tables (`styletable.rs`): the
   `SCI_STYLESET*`/`SCI_STYLEGET*` family over a 256-entry table (fore/back,
   bold driving `SC_WEIGHT_*`, italic, fractional sizes with

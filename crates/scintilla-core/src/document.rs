@@ -791,6 +791,83 @@ impl Document {
     // Undo
     // ------------------------------------------------------------------
 
+    /// `SCI_GETUNDOSEQUENCE`: the open undo group nesting depth.
+    pub fn undo_sequence_depth(&self) -> isize {
+        self.undo.sequence_depth()
+    }
+
+    /// `SCI_GETUNDOACTIONS`: the number of recorded actions.
+    pub fn undo_action_count(&self) -> isize {
+        self.undo.action_count()
+    }
+
+    /// `SCI_GETUNDOACTIONTYPE` with `coalesceFlag`.
+    pub fn undo_action_type(&self, action: isize) -> isize {
+        self.undo.action_type(action)
+    }
+
+    /// `SCI_GETUNDOACTIONPOSITION`.
+    pub fn undo_action_position(&self, action: isize) -> isize {
+        self.undo.action_position(action)
+    }
+
+    /// `SCI_GETUNDOACTIONTEXT`.
+    pub fn undo_action_text(&self, action: isize) -> Option<&[u8]> {
+        self.undo.action_text(action)
+    }
+
+    /// `SCI_PUSHUNDOACTIONTYPE`.
+    pub fn push_undo_action(&mut self, atype: u32, pos: usize) {
+        self.undo.push_container_action(
+            (atype & crate::undo::BYTE_MASK) as u8,
+            atype & crate::undo::COALESCE_FLAG != 0,
+            pos,
+        );
+    }
+
+    /// `SCI_CHANGELASTUNDOACTIONTEXT`.
+    pub fn change_last_undo_action_text(&mut self, bytes: &[u8]) -> bool {
+        self.undo.set_last_container_text(bytes)
+    }
+
+    /// `SCI_SETUNDOCURRENT`: rewinds the history to `action` — the redo
+    /// steps after it are dropped, and the save point is clamped.
+    pub fn set_undo_current(&mut self, action: isize) {
+        self.undo.set_current(action);
+    }
+
+    /// `SCI_GETUNDOCURRENT`: the current action index.
+    pub fn undo_current(&self) -> isize {
+        self.undo.current_index()
+    }
+
+    /// `SCI_SETUNDOSAVEPOINT` / `SCI_GETUNDOSAVEPOINT`.
+    pub fn set_undo_save_point_action(&mut self, action: isize) {
+        self.undo.set_save_point_action(action)
+    }
+
+    pub fn undo_save_point_action(&self) -> isize {
+        self.undo.save_point_action()
+    }
+
+    /// `SCI_SETUNDODETACH` / `SCI_GETUNDODETACH`.
+    pub fn set_undo_detach(&mut self, action: isize) {
+        self.undo.set_detach(action)
+    }
+
+    pub fn undo_detach(&self) -> isize {
+        self.undo.detach()
+    }
+
+    /// `SCI_SETUNDOTENTATIVE` / `SCI_GETUNDOTENTATIVE`.
+    pub fn set_undo_tentative(&mut self, action: isize) {
+        self.undo.set_tentative(action)
+    }
+
+    pub fn undo_tentative(&self) -> isize {
+        self.undo.tentative()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(step) = self.undo.undo().cloned() else {
             return false;
@@ -854,6 +931,10 @@ impl Document {
                     );
                 }
                 Step::Group(_) => unreachable!("groups are flattened when recorded"),
+                Step::Container { .. } => {
+                    // Container actions carry no text; they only mark the
+                    // host's position in the action sequence.
+                }
             }
         }
         true
@@ -929,6 +1010,10 @@ impl Document {
                     );
                 }
                 Step::Group(_) => unreachable!("groups are flattened when recorded"),
+                Step::Container { .. } => {
+                    // Container actions carry no text; they only mark the
+                    // host's position in the action sequence.
+                }
             }
         }
         true
