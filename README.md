@@ -214,6 +214,14 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Indicator alphas and additional selection: `SCI_INDICSET/GETALPHA`
+  and `INDICSET/GETOUTLINEALPHA` as real per-indicator attributes
+  (opaque default), `SCI_SETADDITIONALSELFORE`/`SELBACK` and
+  `SCI_SETADDITIONALCARETFORE` through the element store
+  (`Element::SelectionAdditionalText/Back`, `CaretAdditional` = 41),
+  `SCI_SET/GETADDITIONALSELALPHA` (default 256 = `SC_ALPHA_NOALPHA`),
+  and the view-only find-indicator range messages
+  `SCI_FINDINDICATORSHOW/FLASH/HIDE`.
 - Style extras: `SCI_STYLESET/GETVISIBLE` and `CHANGEABLE` (both on by
   default), `SCI_STYLESET/GETSTRETCH` (`FontStretch` storage),
   `SCI_STYLESET/GETINVISIBLEREPRESENTATION` (per-style replacement text

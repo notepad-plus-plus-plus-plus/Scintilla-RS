@@ -233,6 +233,10 @@ pub struct Editor {
     visible_policy: (i32, i32),
     /// `SCI_SETMOVEEXTENDSSELECTION`.
     move_extends_selection: bool,
+    /// `SCI_SETADDITIONALSELALPHA` (alpha 0..=255, default 256 = opaque).
+    additional_sel_alpha: i32,
+    /// `SCI_FINDINDICATORSHOW/FLASH` stored range for the renderer.
+    find_indicator: (isize, isize),
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -393,6 +397,8 @@ impl Editor {
             caret_y_policy: (0, 0),
             visible_policy: (0, 0),
             move_extends_selection: false,
+            additional_sel_alpha: 256,
+            find_indicator: (-1, -1),
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1838,6 +1844,75 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Indicator alphas and additional selection -------------------------
+            IndicSetAlpha => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.alpha = lparam as i32);
+                0
+            }
+            IndicGetAlpha => self.doc.indicator_attribute(wparam).map_or(0, |a| a.alpha) as isize,
+            IndicSetOutlineAlpha => {
+                self.doc
+                    .set_indicator_attribute(wparam, |a| a.outline_alpha = lparam as i32);
+                0
+            }
+            IndicGetOutlineAlpha => self
+                .doc
+                .indicator_attribute(wparam)
+                .map_or(0, |a| a.outline_alpha) as isize,
+            SetAdditionalSelFore => {
+                if wparam != 0 {
+                    self.element_colours.set(
+                        crate::element::ELEMENT_SELECTION_ADDITIONAL_TEXT,
+                        lparam as u32,
+                    );
+                } else {
+                    self.element_colours
+                        .reset(crate::element::ELEMENT_SELECTION_ADDITIONAL_TEXT);
+                }
+                0
+            }
+            SetAdditionalSelBack => {
+                if wparam != 0 {
+                    self.element_colours.set(
+                        crate::element::ELEMENT_SELECTION_ADDITIONAL_BACK,
+                        lparam as u32,
+                    );
+                } else {
+                    self.element_colours
+                        .reset(crate::element::ELEMENT_SELECTION_ADDITIONAL_BACK);
+                }
+                0
+            }
+            SetAdditionalSelAlpha => {
+                self.additional_sel_alpha = wparam as i32;
+                0
+            }
+            GetAdditionalSelAlpha => self.additional_sel_alpha as isize,
+            SetAdditionalCaretFore => {
+                if wparam != 0 {
+                    self.element_colours
+                        .set(crate::element::ELEMENT_ADDITIONAL_CARET, lparam as u32);
+                } else {
+                    self.element_colours
+                        .reset(crate::element::ELEMENT_ADDITIONAL_CARET);
+                }
+                0
+            }
+            GetAdditionalCaretFore => {
+                self.element_colours
+                    .forced(crate::element::ELEMENT_ADDITIONAL_CARET, 0) as isize
+            }
+            FindIndicatorShow | FindIndicatorFlash => {
+                // View-only: the range is stored for the renderer.
+                self.find_indicator = (wparam as isize, lparam);
+                0
+            }
+            FindIndicatorHide => {
+                self.find_indicator = (-1, -1);
+                0
             }
 
             // ---- Style extras ---------------------------------------------------------

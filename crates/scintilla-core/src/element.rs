@@ -18,6 +18,8 @@ pub const ELEMENT_SELECTION_ADDITIONAL_TEXT: i32 = 12;
 pub const ELEMENT_SELECTION_ADDITIONAL_BACK: i32 = 13;
 /// `Element::Caret`.
 pub const ELEMENT_CARET: i32 = 40;
+/// `Element::CaretAdditional`.
+pub const ELEMENT_ADDITIONAL_CARET: i32 = 41;
 /// `Element::CaretLineBack`.
 pub const ELEMENT_CARET_LINE_BACK: i32 = 50;
 /// `Element::WhiteSpace`.

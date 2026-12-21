@@ -35,6 +35,11 @@ pub struct IndicatorAttributes {
     pub flags: i32,
     /// Stroke width fraction (`SCI_INDICSETSTROKEWIDTH`; 100 = 1px).
     pub stroke_width: i32,
+    /// Fill alpha (`SCI_INDICSETALPHA`; 0..=255, default 30? upstream
+    /// SC_ALPHA_NOALPHA=0, the view default is opaque via alpha 255).
+    pub alpha: i32,
+    /// Outline alpha (`SCI_INDICSETOUTLINEALPHA`).
+    pub outline_alpha: i32,
 }
 
 impl Default for IndicatorAttributes {
@@ -48,6 +53,8 @@ impl Default for IndicatorAttributes {
             flags: 0,
             // Upstream defaults the stroke width to 100 (1 pixel).
             stroke_width: 100,
+            alpha: 255,
+            outline_alpha: 255,
         }
     }
 }
