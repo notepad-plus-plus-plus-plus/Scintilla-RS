@@ -214,6 +214,21 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Lexer describe and sub-style surface: the 40xx block lands in the
+  engine as real storage the Lexilla-RS instance reads and writes
+  through the new `Editor::lex_state_mut()` accessor (there is no
+  upstream `SCI_SETLEXERLANGUAGE` message — the language travels with
+  the ILexer instance). Sub-styles (`SCI_ALLOCATESUBSTYLES` through
+  `SCI_GETNAMEDSTYLES`) are a genuine allocation ledger: blocks start
+  past the base styles at 128, are keyed by base style, refuse
+  allocation without a lexer attached (exactly upstream's empty
+  `LexState`), and map `GetStyleFromSubStyle`/`GetPrimaryStyleFromStyle`
+  through to the base. The describe strings
+  (`SCI_PROPERTYNAMES`/`PROPERTYTYPE`/`DESCRIBEPROPERTY`/
+  `DESCRIBEKEYWORDSETS`, `SCI_NAME/TAGS/DESCRIPTIONOFSTYLE`) return the
+  documented empty defaults without a lexer, `SCI_SETIDENTIFIERS`
+  stores the block's words, and `SCI_SETILEXER` accepts-and-ignores
+  (the C-ABI pointer stays behind the boundary).
 - Call tips: the full `SCI_CALLTIP*` surface stored for the renderer —
   `SCI_CALLTIPSHOW` (activates and anchors at the position, taking the
   tip text), `SCI_CALLTIPCANCEL`/`CALLTIPACTIVE` (lifecycle),

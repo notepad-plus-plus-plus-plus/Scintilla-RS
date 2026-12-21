@@ -1053,6 +1053,15 @@ impl Editor {
         lparam as i32
     }
 
+    /// The lexer-interface state: the Lexilla-RS crate attaches its
+    /// lexers and reads properties/keyword lists through here, and
+    /// tests use it to set the lexer language (there is no upstream
+    /// `SCI_SETLEXERLANGUAGE` message on this surface — the language
+    /// travels through the ILexer instance).
+    pub fn lex_state_mut(&mut self) -> &mut crate::lexer::LexState {
+        &mut self.lex_state
+    }
+
     /// Upstream `Editor::PageMove` semantics with a headless page: the
     /// scroll amount is `LinesToScroll() - 1` floored at 1, so the caret
     /// moves one line per page step here.
@@ -1923,6 +1932,54 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Lexer describe and sub-style surface --------------------------------
+            PrivateLexerCall => 0,
+            PropertyNames => {
+                // The Lexilla-RS instance provides the property catalog
+                // through the crate API; without a lexer: empty.
+                io.write_output(&[]) as isize
+            }
+            PropertyType => 0,
+            DescribeProperty => io.write_output(&[]) as isize,
+            DescribeKeyWordSets => io.write_output(&[]) as isize,
+            AllocateSubStyles => {
+                self.lex_state
+                    .allocate_sub_styles(wparam as i32, lparam as i32) as isize
+            }
+            GetSubStylesStart => self.lex_state.sub_styles_start(wparam as i32) as isize,
+            GetSubStylesLength => self.lex_state.sub_styles_length(wparam as i32) as isize,
+            FreeSubStyles => {
+                self.lex_state.free_sub_styles();
+                0
+            }
+            SetIdentifiers => {
+                let words = nul_terminated_input(io);
+                self.lex_state
+                    .set_identifiers(wparam as i32, std::str::from_utf8(words).unwrap_or(""));
+                0
+            }
+            DistanceToSecondaryStyles => self.lex_state.distance_to_secondary_styles() as isize,
+            GetSubStyleBases => {
+                let bases = self.lex_state.sub_style_bases();
+                io.write_output(bases.as_bytes()) as isize
+            }
+            GetStyleFromSubStyle => self.lex_state.style_from_sub_style(wparam as i32) as isize,
+            GetPrimaryStyleFromStyle => {
+                self.lex_state.primary_style_from_style(wparam as i32) as isize
+            }
+            GetNamedStyles => self.lex_state.named_styles() as isize,
+            NameOfStyle | TagsOfStyle | DescriptionOfStyle => {
+                // Style metadata strings come from the lexer instance;
+                // headless without one: empty.
+                io.write_output(&[]) as isize
+            }
+            SetILexer => {
+                // The C-ABI lexer pointer cannot cross the message
+                // boundary; the Lexilla-RS crate attaches through the
+                // crate API. Accept and ignore.
+                0
             }
 
             // ---- Call tips ----------------------------------------------------------------
