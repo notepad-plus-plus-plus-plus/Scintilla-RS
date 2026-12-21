@@ -195,6 +195,20 @@ impl Selection {
         self.ranges.get(r).copied()
     }
 
+    /// Upstream `DropSelection`: removes range `r`. The last remaining
+    /// selection is never dropped (upstream keeps at least one), and the
+    /// main index clamps into range.
+    pub fn drop_selection(&mut self, r: usize) {
+        if self.ranges.len() > 1 && r < self.ranges.len() {
+            self.ranges.remove(r);
+            if self.main >= self.ranges.len() {
+                self.main = self.ranges.len() - 1;
+            } else if self.main > r {
+                self.main -= 1;
+            }
+        }
+    }
+
     pub fn set_range_caret(&mut self, r: usize, caret: usize) {
         if let Some(range) = self.ranges.get_mut(r) {
             range.caret = caret;

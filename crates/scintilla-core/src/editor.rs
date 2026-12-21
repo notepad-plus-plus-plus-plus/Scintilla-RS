@@ -76,6 +76,18 @@ pub struct Editor {
     /// `SCI_SETEXTRAASCENT` / `EXTRADESCENT` pixels.
     extra_ascent: isize,
     extra_descent: isize,
+    /// `SCI_SETMOUSEDWELLTIME` milliseconds (0 = no dwell events).
+    dwell_time: isize,
+    /// `SCI_SETMOUSEDOWNCAPTURES` flag (default on).
+    mouse_down_captures: bool,
+    /// `SCI_SETMOUSESELECTIONRECTANGULARSWITCH` flag.
+    mouse_sel_rect_switch: bool,
+    /// `SCI_SETDRAGDROPENABLED` flag (default on).
+    drag_drop_enabled: bool,
+    /// `SCI_SETADDITIONALCARETSBLINK` flag (default on).
+    additional_carets_blink: bool,
+    /// `SCI_SETADDITIONALCARETSVISIBLE` flag (default on).
+    additional_carets_visible: bool,
     /// Capture groups of the last successful regex `SearchInTarget`.
     last_captures: Option<Vec<Option<Vec<u8>>>>,
     /// `SCI_SETMULTIPLESELECTION` flag.
@@ -260,6 +272,12 @@ impl Editor {
             font_locale: String::new(),
             extra_ascent: 0,
             extra_descent: 0,
+            dwell_time: 0,
+            mouse_down_captures: true,
+            mouse_sel_rect_switch: false,
+            drag_drop_enabled: true,
+            additional_carets_blink: true,
+            additional_carets_visible: true,
             last_captures: None,
             multiple_selection: false,
             additional_selection_typing: false,
@@ -1667,6 +1685,43 @@ impl Editor {
                     }
                     None => -1,
                 }
+            }
+
+            // ---- Mouse state and multi-selection extras -------------------------
+            SetMouseDwellTime => {
+                self.dwell_time = wparam as isize;
+                0
+            }
+            GetMouseDwellTime => self.dwell_time,
+            SelectionIsRectangle => (self.sel.mode() == crate::selection::SEL_RECTANGLE) as isize,
+            SetMouseDownCaptures => {
+                self.mouse_down_captures = wparam != 0;
+                0
+            }
+            GetMouseDownCaptures => self.mouse_down_captures as isize,
+            SetAdditionalCaretsBlink => {
+                self.additional_carets_blink = wparam != 0;
+                0
+            }
+            GetAdditionalCaretsBlink => self.additional_carets_blink as isize,
+            SetAdditionalCaretsVisible => {
+                self.additional_carets_visible = wparam != 0;
+                0
+            }
+            GetAdditionalCaretsVisible => self.additional_carets_visible as isize,
+            SetMouseSelectionRectangularSwitch => {
+                self.mouse_sel_rect_switch = wparam != 0;
+                0
+            }
+            GetMouseSelectionRectangularSwitch => self.mouse_sel_rect_switch as isize,
+            DropSelectionN => {
+                self.sel.drop_selection(wparam);
+                0
+            }
+            GetDragDropEnabled => self.drag_drop_enabled as isize,
+            SetDragDropEnabled => {
+                self.drag_drop_enabled = wparam != 0;
+                0
             }
 
             // ---- Character classes, bidirectional, font locale ------------------

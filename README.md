@@ -214,6 +214,13 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Mouse state and multi-selection extras: `SCI_SET/GETMOUSEDWELLTIME`,
+  `SCI_SET/GETMOUSEDOWNCAPTURES` (on by default),
+  `SCI_SET/GETMOUSESELECTIONRECTANGULARSWITCH`, `SCI_SET/GETDRAGDROPENABLED`
+  (on by default), `SCI_SET/GETADDITIONALCARETSBLINK` /
+  `ADDITIONALCARETSVISIBLE` (on by default), `SCI_SELECTIONISRECTANGLE`
+  (follows the active `SC_SEL_*` mode), and `SCI_DROPSELECTIONN` — drops
+  one selection but never the last, with the main index clamped.
 - Character classification (`charclass.rs`, a faithful port of upstream
   `CharClassify`): four per-byte classes (space/newLine/word/punctuation)
   with upstream defaults (`\r`/`\n` newLine, controls + space → space,
