@@ -214,6 +214,11 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Call-tip engine contract (upstream `CallTip.cxx`): `SCI_CALLTIPSHOW`
+  resets the highlight range (a new tip never inherits the previous
+  tip's highlight) exactly like upstream `CallTipStart`, and
+  `SCI_CALLTIPSETHLT` clamps an inverted range to `(start, start)`
+  (upstream `SetHighlight`) instead of accepting a flashing range.
 - AutoComplete engine behaviour (upstream `AutoComplete.cxx`):
   `SCI_AUTOCSETORDER` with `SC_ORDER_PERFORMSORT` really sorts the
   list (case-aware, shorter-first ties) while `SC_ORDER_CUSTOM`/

@@ -489,7 +489,7 @@ impl Editor {
             call_tip_active: false,
             call_tip_pos_start: 0,
             call_tip_text: Vec::new(),
-            call_tip_highlight: (-1, -1),
+            call_tip_highlight: (0, 0),
             call_tip_colour_bg: 0xFF_FF_FF,
             call_tip_colour_fore: 0,
             call_tip_colour_hlt: 0,
@@ -2303,11 +2303,16 @@ impl Editor {
 
             // ---- Call tips ----------------------------------------------------------------
             CallTipShow => {
-                // Upstream shows the tip anchored at the position; the
-                // headless engine stores the state for the renderer.
+                // Upstream `CallTip::CallTipStart`: the tip anchors at
+                // the position, the highlight resets (a new tip must
+                // not inherit the previous one's), and `\n` is the
+                // only multi-line separator (containers must avoid
+                // `\r`). The headless engine stores the state for the
+                // renderer.
                 self.call_tip_active = true;
                 self.call_tip_pos_start = wparam;
                 self.call_tip_text = nul_terminated_input(io).to_vec();
+                self.call_tip_highlight = (0, 0);
                 0
             }
             CallTipCancel => {
@@ -2321,7 +2326,10 @@ impl Editor {
                 0
             }
             CallTipSetHlt => {
-                self.call_tip_highlight = (wparam as isize, lparam);
+                // Upstream `CallTip::SetHighlight`: end clamps to at
+                // least start (an inverted range highlights nothing
+                // rather than flashing).
+                self.call_tip_highlight = (wparam as isize, lparam.max(wparam as isize));
                 0
             }
             CallTipSetBack => {
