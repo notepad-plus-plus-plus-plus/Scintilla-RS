@@ -214,6 +214,13 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- EOL annotations: a `EolAnnotations` per-line store (in `perline.rs`,
+  same shape as standard annotations but independent state, exactly like
+  upstream's separate `EOLAnnotation` arrays). `SCI_EOLANNOTATIONSETTEXT`
+  (empty text removes the entry), `GETTEXT` (BytesResult), `SET/GETSTYLE`,
+  `CLEARALL`, `SET/GETVISIBLE`, `SET/GETSTYLEOFFSET` — and the store is
+  wired into the document's line-shift paths, so EOL annotations follow
+  their line across inserts and deletes.
 - Print parameters and hotspots: `SCI_SET/GETPRINTWRAPMODE` (upstream
   clamps to Word or None), `SCI_SET/GETHOTSPOTACTIVEUNDERLINE` and
   `HOTSPOTSINGLELINE` (both on by default), and the hotspot colours

@@ -142,6 +142,7 @@ pub struct Document {
     decorations: Decorations,
     /// Line annotations (upstream `LineAnnotation`).
     annotations: Annotations,
+    eol_annotations: crate::perline::EolAnnotations,
     margin_text: crate::margin_text::MarginTextStore,
     /// Annotation display policy (upstream `AnnotationVisible`).
     annotation_visible: i32,
@@ -182,6 +183,7 @@ impl Document {
             pending: Vec::new(),
             decorations: Decorations::new(),
             annotations: Annotations::new(),
+            eol_annotations: crate::perline::EolAnnotations::new(),
             margin_text: crate::margin_text::MarginTextStore::default(),
             annotation_visible: 0,
             markers: LineMarkers::new(),
@@ -703,6 +705,7 @@ impl Document {
         self.line_states
             .insert_lines(i0, new_starts.len(), inherit_line);
         self.annotations.insert_lines(i0, new_starts.len());
+        self.eol_annotations.insert_lines(i0, new_starts.len());
         self.margin_text.insert_lines(i0, new_starts.len());
         self.fold_expanded.insert_lines(i0, new_starts.len());
         self.line_starts.splice(i0..i0, new_starts.iter().copied());
@@ -721,6 +724,7 @@ impl Document {
             self.fold_levels.remove_lines(first_slot, count);
             self.line_states.remove_lines(first_slot, count);
             self.annotations.remove_lines(first_slot, count);
+            self.eol_annotations.remove_lines(first_slot, count);
             self.margin_text.delete_lines(first_slot, count);
             self.fold_expanded.remove_lines(first_slot, count);
             self.line_starts.drain(first_slot..first_slot + count);
@@ -1863,6 +1867,31 @@ impl Document {
     /// `SCI_MARGINGETSTYLES`.
     pub fn margin_styles(&self, line: usize) -> Option<&[u8]> {
         self.margin_text.styles(line)
+    }
+
+    /// `SCI_EOLANNOTATIONSETTEXT`.
+    pub fn eol_annotation_set_text(&mut self, line: usize, text: &[u8]) {
+        self.eol_annotations.set_text(line, text);
+    }
+
+    /// `SCI_EOLANNOTATIONGETTEXT`.
+    pub fn eol_annotation_text(&self, line: usize) -> Option<&[u8]> {
+        self.eol_annotations.text(line)
+    }
+
+    /// `SCI_EOLANNOTATIONSETSTYLE`.
+    pub fn eol_annotation_set_style(&mut self, line: usize, style: i32) {
+        self.eol_annotations.set_style(line, style);
+    }
+
+    /// `SCI_EOLANNOTATIONGETSTYLE`.
+    pub fn eol_annotation_style(&self, line: usize) -> i32 {
+        self.eol_annotations.style(line)
+    }
+
+    /// `SCI_EOLANNOTATIONCLEARALL`.
+    pub fn eol_annotation_clear_all(&mut self) {
+        self.eol_annotations.clear_all();
     }
 
     pub fn annotation_clear_all(&mut self) {

@@ -399,6 +399,89 @@ pub struct Annotations {
     per_line: BTreeMap<usize, AnnotationText>,
 }
 
+/// The end-of-line annotation store (`SCI_EOLANNOTATIONSETTEXT` family).
+/// Same shape as `Annotations` but independent state, exactly like the
+/// upstream `EOLAnnotation` per-line arrays.
+#[derive(Debug, Clone, Default)]
+pub struct EolAnnotations {
+    per_line: BTreeMap<usize, AnnotationText>,
+}
+
+impl EolAnnotations {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `SCI_EOLANNOTATIONSETTEXT`; an empty slice clears the entry.
+    pub fn set_text(&mut self, line: usize, text: &[u8]) {
+        if text.is_empty() {
+            self.per_line.remove(&line);
+            return;
+        }
+        match self.per_line.get_mut(&line) {
+            Some(AnnotationText::Single { text: slot, .. }) => *slot = text.to_vec(),
+            Some(AnnotationText::PerByte { text: slot, styles }) => {
+                *slot = text.to_vec();
+                styles.resize(text.len(), 0);
+            }
+            None => {
+                self.per_line.insert(
+                    line,
+                    AnnotationText::Single {
+                        text: text.to_vec(),
+                        style: 0,
+                    },
+                );
+            }
+        }
+    }
+
+    /// `SCI_EOLANNOTATIONGETTEXT` (BytesResult: length when the output
+    /// buffer is empty, bytes otherwise).
+    pub fn text(&self, line: usize) -> Option<&[u8]> {
+        self.per_line.get(&line).map(|e| e.text())
+    }
+
+    /// `SCI_EOLANNOTATIONSETSTYLE`.
+    pub fn set_style(&mut self, line: usize, style: i32) {
+        if let Some(AnnotationText::Single { style: slot, .. }) = self.per_line.get_mut(&line) {
+            *slot = style;
+        }
+    }
+
+    /// `SCI_EOLANNOTATIONGETSTYLE`.
+    pub fn style(&self, line: usize) -> i32 {
+        match self.per_line.get(&line) {
+            Some(AnnotationText::Single { style, .. }) => *style,
+            _ => 0,
+        }
+    }
+
+    /// `SCI_EOLANNOTATIONCLEARALL`.
+    pub fn clear_all(&mut self) {
+        self.per_line.clear();
+    }
+
+    /// Removes the lines `[line, line+count)` and shifts the tail down.
+    pub fn remove_lines(&mut self, line: usize, count: usize) {
+        for i in line..line + count {
+            self.per_line.remove(&i);
+        }
+        let tail = self.per_line.split_off(&(line + count));
+        for (k, v) in tail {
+            self.per_line.insert(k - count, v);
+        }
+    }
+
+    /// Inserts `count` empty entries at `line`, shifting the tail up.
+    pub fn insert_lines(&mut self, line: usize, count: usize) {
+        let tail = self.per_line.split_off(&line);
+        for (k, v) in tail {
+            self.per_line.insert(k + count, v);
+        }
+    }
+}
+
 impl Annotations {
     pub fn new() -> Self {
         Self::default()

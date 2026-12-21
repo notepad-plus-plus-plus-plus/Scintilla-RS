@@ -211,6 +211,10 @@ pub struct Editor {
     /// `SCI_SETPRINTWRAPMODE` (`Wrap::Word` maps to Word, else None —
     /// exactly the upstream clamp).
     print_wrap_mode: i32,
+    /// `SCI_EOLANNOTATIONSETVISIBLE` mode (`EOLAnnotationVisible`).
+    eol_annotation_visible: i32,
+    /// `SCI_EOLANNOTATIONSETSTYLEOFFSET`.
+    eol_annotation_style_offset: i32,
     /// `SCI_SETPRINTMAGNIFICATION` value.
     print_magnification: i32,
     /// `SCI_SETPRINTCOLOURMODE` value.
@@ -359,6 +363,8 @@ impl Editor {
             hotspot_underline: true,
             hotspot_single_line: true,
             print_wrap_mode: 0,
+            eol_annotation_visible: 0,
+            eol_annotation_style_offset: 0,
             print_colour_mode: 0,
             layout_cache: 0,
             technology: 0,
@@ -1715,6 +1721,37 @@ impl Editor {
                     None => -1,
                 }
             }
+
+            // ---- EOL annotations ----------------------------------------------------
+            EolAnnotationSetText => {
+                self.doc
+                    .eol_annotation_set_text(wparam, nul_terminated_input(io));
+                0
+            }
+            EolAnnotationGetText => match self.doc.eol_annotation_text(wparam) {
+                Some(bytes) if !io.output.is_empty() => io.write_output(bytes) as isize,
+                Some(bytes) => bytes.len() as isize,
+                None => 0,
+            },
+            EolAnnotationSetStyle => {
+                self.doc.eol_annotation_set_style(wparam, lparam as i32);
+                0
+            }
+            EolAnnotationGetStyle => self.doc.eol_annotation_style(wparam) as isize,
+            EolAnnotationClearAll => {
+                self.doc.eol_annotation_clear_all();
+                0
+            }
+            EolAnnotationSetVisible => {
+                self.eol_annotation_visible = wparam as i32;
+                0
+            }
+            EolAnnotationGetVisible => self.eol_annotation_visible as isize,
+            EolAnnotationSetStyleOffset => {
+                self.eol_annotation_style_offset = wparam as i32;
+                0
+            }
+            EolAnnotationGetStyleOffset => self.eol_annotation_style_offset as isize,
 
             // ---- Print parameters and hotspots --------------------------------------
             SetHotspotActiveFore => {
