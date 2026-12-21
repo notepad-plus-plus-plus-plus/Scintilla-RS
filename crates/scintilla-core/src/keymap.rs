@@ -94,7 +94,11 @@ mod tests {
             key: 65,
             modifiers: 2,
         }; // Ctrl+A
-        assert_eq!(map.find(pair), Message::None0, "unbound is the zero message");
+        assert_eq!(
+            map.find(pair),
+            Message::None0,
+            "unbound is the zero message"
+        );
         map.assign(pair, Message::SelectAll);
         assert_eq!(map.find(pair), Message::SelectAll);
         // A different modifier combination is a different binding.

@@ -2029,6 +2029,64 @@ impl Editor {
                 }
             }
 
+            // ---- Renderer-dependent surface --------------------------------------------
+            PositionFromPoint
+            | PositionFromPointClose
+            | CharPositionFromPoint
+            | CharPositionFromPointClose
+            | SelectionFromPoint => {
+                // Point-to-position mapping needs the layout layer;
+                // upstream returns the closest position, headless there
+                // is no window and the documented failure is 0 / -1
+                // (Close variants return -1 when the point is outside).
+                if matches!(
+                    message,
+                    Message::PositionFromPointClose | Message::CharPositionFromPointClose
+                ) {
+                    -1
+                } else {
+                    0
+                }
+            }
+            PointXFromPosition | PointYFromPosition => {
+                // Position-to-point needs the layout: 0.
+                0
+            }
+            FormatRange | FormatRangeFull => {
+                // The RangeToFormat wire struct's trailing character
+                // range is parsed and clamped so the print contract
+                // holds; drawing to the device context is the host
+                // renderer's job. Returns the printed length like
+                // upstream when asked to draw (wparam != 0), else 0.
+                if wparam == 0 {
+                    0
+                } else {
+                    let pointer_width = std::mem::size_of::<usize>();
+                    let parsed = if message == Message::FormatRange {
+                        crate::structs::parse_format_range_tail(io.input, pointer_width)
+                    } else {
+                        crate::structs::parse_format_range_full_tail(io.input, pointer_width)
+                    };
+                    match parsed {
+                        Some((start, end)) => {
+                            let len = self.doc.len();
+                            let end_clamped = if end < 0 {
+                                len
+                            } else {
+                                (end as usize).min(len)
+                            };
+                            (end_clamped.saturating_sub(start)) as isize
+                        }
+                        None => 0,
+                    }
+                }
+            }
+            GetDirectFunction | GetDirectPointer | GetDirectStatusFunction => {
+                // The direct-access C function table stays behind the
+                // boundary; the host calls `dispatch` through the crate.
+                0
+            }
+
             // ---- Remaining state -------------------------------------------------------
             Null => 0,
             GetModEventMask => self.event_mask as isize,

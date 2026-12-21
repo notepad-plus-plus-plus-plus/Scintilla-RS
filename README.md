@@ -214,6 +214,20 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Renderer-dependent surface (the last 12 upstream messages — coverage is
+  now **819/819, complete**): the point-mapping family
+  (`SCI_POSITIONFROMPOINT`, `...CLOSE`, `SCI_CHARPOSITIONFROMPOINT`,
+  `...CLOSE`, `SCI_SELECTIONFROMPOINT`, `SCI_POINTX/YFROMPOSITION`)
+  returns the documented no-window results (0, and -1 for the Close
+  variants), `SCI_FORMATRANGE`/`FORMATRANGEFULL` parse the real
+  `RangeToFormat` wire struct — two device pointers, two rectangles,
+  the trailing character range, clamped to the document, returning the
+  printed length; drawing is the host renderer's job — and the
+  direct-access pointers (`SCI_GETDIRECTFUNCTION`, `GETDIRECTPOINTER`,
+  `GETDIRECTSTATUSFUNCTION`) stay 0 behind the crate boundary. A new
+  exhaustiveness test (`renderer_stubs::every_upstream_message_is_
+  implemented`) parses the compatibility lock and fails if any of the
+  819 upstream messages ever goes missing.
 - Final state surface: `SCI_GETMODEVENTMASK` (the getter for the existing
   setter; the default is now upstream's `EventMaskAll` = 0x7FFFFF —
   pure storage, the drain still delivers everything),

@@ -63,6 +63,26 @@ pub fn write_char_range_full(out: &mut [u8], start: usize, end: usize) -> usize 
     CHARACTER_RANGE_FULL_SIZE
 }
 
+/// The trailing `CharacterRange` of `SCI_FORMATRANGE`'s `RangeToFormat`
+/// struct. The struct is `hdc`, `hdcTarget` (two pointer-sized words),
+/// `rc` and `rcPage` (four `i32`s each), then the range; the leading
+/// printer fields are inert headless, so only the range is parsed and
+/// the offset differs by pointer width, which the caller passes.
+pub fn parse_format_range_tail(bytes: &[u8], pointer_width: usize) -> Option<(usize, isize)> {
+    // 2 pointers + 2 rectangles (4 i32 each).
+    let offset = 2 * pointer_width + 2 * 16;
+    let tail = bytes.get(offset..)?;
+    parse_char_range32(tail)
+}
+
+/// The trailing `CharacterRangeFull` for `SCI_FORMATRANGEFULL`
+/// (`RangeToFormatFull`).
+pub fn parse_format_range_full_tail(bytes: &[u8], pointer_width: usize) -> Option<(usize, isize)> {
+    let offset = 2 * pointer_width + 2 * 16;
+    let tail = bytes.get(offset..)?;
+    parse_char_range_full(tail)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
