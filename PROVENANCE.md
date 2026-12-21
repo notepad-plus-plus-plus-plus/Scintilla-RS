@@ -1,0 +1,35 @@
+# Licensing and provenance — Edit
+
+## License
+
+Original code in this repository is licensed under your choice of
+**MIT** or **Apache-2.0** ([LICENSE-MIT](LICENSE-MIT),
+[LICENSE-APACHE](LICENSE-APACHE)).
+
+## Provenance record
+
+| Material | Files | Provenance | License |
+| --- | --- | --- | --- |
+| Original Rust code | everything except the rows below | independently written for this project | MIT OR Apache-2.0 |
+| `SCI_*` message numbers, `SCFIND_*` flag values | `crates/edit/src/messages.rs`, `crates/edit/src/search.rs` | numeric compatibility identifiers required for host interoperability | facts, not copyrightable expression |
+| Behavioural test expectations | `crates/edit/tests/**` | written against the documented behaviour of the classic editing-component message interface | MIT OR Apache-2.0 |
+
+## Notes
+
+- This repository contains **no third-party source code**. The message
+  numbers and flag values it dispatches follow the widely documented
+  editing-component message interface so host code can be ported without
+  changes; numeric identifiers are not copyrightable expression.
+- No upstream project is affiliated with, endorsing, or sponsoring this
+  repository.
+- If a future contribution introduces third-party material, it must be
+  recorded in this file at the same time, with file list, origin and
+  license.
+
+## Decision record
+
+The repository previously had **no license file**. The MIT OR Apache-2.0
+pair was chosen to match the ecosystem's other first-party repositories
+(EncodeDetect original code) so the projects share one licensing posture.
+This is an original-code license declaration for code written for this
+project; it is not an inheritance from any upstream project.

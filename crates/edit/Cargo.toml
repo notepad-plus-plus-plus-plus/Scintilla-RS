@@ -6,6 +6,7 @@ authors.workspace = true
 repository.workspace = true
 rust-version = "1.85"
 description = "Edit: an independent, embeddable Rust text-editing engine (document model, undo, selections, markers, folding, styling, search, message interface)"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]

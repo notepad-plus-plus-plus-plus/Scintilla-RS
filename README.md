@@ -790,3 +790,9 @@ Edit is an independent first-party engine. The `SCI_*` message numbers and
 editing-component message interface so existing host code can be ported
 straight over; this repository is affiliated with no other project and
 contains no third-party engine source code.
+
+## License
+
+Original code is licensed under your choice of
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The provenance
+record is [PROVENANCE.md](PROVENANCE.md).
