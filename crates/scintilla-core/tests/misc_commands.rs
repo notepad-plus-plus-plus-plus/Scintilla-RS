@@ -45,8 +45,8 @@ fn hide_selection_flag() {
 #[test]
 fn event_mask_stored() {
     let mut ed = Editor::new();
-    send(&mut ed, 2373, 0x1FFFF, 0);
-    send(&mut ed, 2373, 1, 0);
+    send(&mut ed, 2359, 0x1FFFF, 0);
+    send(&mut ed, 2359, 1, 0);
 }
 
 #[test]

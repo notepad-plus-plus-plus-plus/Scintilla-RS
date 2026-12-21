@@ -214,6 +214,18 @@ bundled with Notepad++):
   character table), and stored view state: `SCI_SET/GETIDLESTYLING`,
   `SCI_MULTIEDGEADDLINE`/`MULTIEDGECLEARALL` (line/column pairs),
   `SCI_SET/GETMOUSEWHEELCAPTURES`, `SCI_SET/GETTABDRAWMODE`.
+- Whitespace, view flags, and zoom: `SCI_SET/GETVIEWWS` (`WhiteSpace`
+  modes), `SCI_SETWHITESPACEFORE`/`BACK` (element store, `use=0` resets),
+  `SCI_SET/GETWHITESPACESIZE`, `SCI_SET/GETVIEWEOL`,
+  `SCI_SET/GETBUFFEREDDRAW`, `SCI_ZOOMIN`/`ZOOMOUT` (upstream bounds:
+  the commands move only within +60/-10; `SCI_SETZOOM` is unclamped),
+  `SCI_SET/GETINDENTATIONGUIDES`, `SCI_SET/GETHIGHLIGHTGUIDE`, the print
+  parameters (`SCI_SETPRINTMAGNIFICATION`/`PRINTCOLOURMODE`),
+  `SCI_SET/GETLAYOUTCACHE`, `SCI_SET/GETTECHNOLOGY` (stored, no render
+  side effect, like upstream's default), `SCI_SET/GETPHASESDRAW`, and
+  `SCI_SETFONTQUALITY`. Includes a compatibility fix:
+  `SCI_SETMODEVENTMASK` is 2359 (previously misnumbered 2373, which is
+  `SCI_SETZOOM`).
 - Caret and selection appearance (upstream `ViewStyle` fields): the
   element-colour store (`element.rs`, upstream `ViewStyle::elementColours`)
   with `SCI_SET/GET/RESETELEMENTCOLOUR`, `SCI_GETELEMENTISSET`,

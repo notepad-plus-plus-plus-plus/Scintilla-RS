@@ -9,7 +9,8 @@ use crate::autoc::AutoComplete;
 use crate::document::{Document, EolMode, Error as DocError};
 use crate::element::{
     ELEMENT_CARET, ELEMENT_SELECTION_ADDITIONAL_BACK, ELEMENT_SELECTION_ADDITIONAL_TEXT,
-    ELEMENT_SELECTION_BACK, ELEMENT_SELECTION_TEXT, ElementColours,
+    ELEMENT_SELECTION_BACK, ELEMENT_SELECTION_TEXT, ELEMENT_WHITE_SPACE, ELEMENT_WHITE_SPACE_BACK,
+    ElementColours,
 };
 use crate::keymap::KeyMap;
 use crate::messages::Message;
@@ -156,6 +157,34 @@ pub struct Editor {
     caret_style: i32,
     /// `SCI_SETCARETBLINK` flag.
     caret_blink: bool,
+    /// `SCI_SETVIEWWS` value (`WhiteSpace`: invisible/visiblealways/
+    /// visibleafterindentation/onlyindentation).
+    view_ws: i32,
+    /// `SCI_SETWHITESPACESIZE` dot size (0 = default size).
+    whitespace_size: i32,
+    /// `SCI_SETVIEWEOL` flag.
+    view_eol: bool,
+    /// `SCI_SETBUFFEREDDRAW` flag.
+    buffered_draw: bool,
+    /// `SCI_GETZOOM` level (the zoom commands clamp at +60/-10; `SetZoom`
+    /// itself is unclamped, like upstream).
+    zoom_level: i32,
+    /// `SCI_SETINDENTATIONGUIDES` value (`IndentView`).
+    indentation_guides: i32,
+    /// `SCI_SETHIGHLIGHTGUIDE` column.
+    highlight_guide: isize,
+    /// `SCI_SETPRINTMAGNIFICATION` value.
+    print_magnification: i32,
+    /// `SCI_SETPRINTCOLOURMODE` value.
+    print_colour_mode: i32,
+    /// `SCI_SETLAYOUTCACHE` value (`Cache`).
+    layout_cache: i32,
+    /// `SCI_SETTECHNOLOGY` value (stored; no rendering side effects).
+    technology: i32,
+    /// `SCI_SETPHASESDRAW` value (`PhasesDraw`).
+    phases_draw: i32,
+    /// `SCI_SETFONTQUALITY` bits stored in `extraFontFlag`.
+    font_quality: i32,
     /// The engine-side clipboard (`SCI_COPY` family); the host bridges this
     /// to the OS clipboard if it wants shared state.
     clipboard: Vec<u8>,
@@ -239,6 +268,19 @@ impl Editor {
             caret_width: 1,
             caret_style: 1,
             caret_blink: true,
+            view_ws: 0,
+            whitespace_size: 0,
+            view_eol: false,
+            buffered_draw: true,
+            zoom_level: 0,
+            indentation_guides: 0,
+            highlight_guide: 0,
+            print_magnification: 0,
+            print_colour_mode: 0,
+            layout_cache: 0,
+            technology: 0,
+            phases_draw: 1,
+            font_quality: 0,
             clipboard: Vec::new(),
             paste_convert_endings: true,
             copy_separator: Vec::new(),
@@ -1579,6 +1621,103 @@ impl Editor {
                 }
             }
 
+            // ---- Whitespace, view flags, zoom ---------------------------------
+            SetViewWS => {
+                self.view_ws = wparam as i32;
+                0
+            }
+            GetViewWS => self.view_ws as isize,
+            SetWhitespaceFore => {
+                if wparam != 0 {
+                    self.element_colours.set(ELEMENT_WHITE_SPACE, lparam as u32);
+                } else {
+                    self.element_colours.reset(ELEMENT_WHITE_SPACE);
+                }
+                0
+            }
+            SetWhitespaceBack => {
+                if wparam != 0 {
+                    self.element_colours
+                        .set(ELEMENT_WHITE_SPACE_BACK, lparam as u32);
+                } else {
+                    self.element_colours.reset(ELEMENT_WHITE_SPACE_BACK);
+                }
+                0
+            }
+            SetWhitespaceSize => {
+                self.whitespace_size = wparam as i32;
+                0
+            }
+            GetWhitespaceSize => self.whitespace_size as isize,
+            SetViewEOL => {
+                self.view_eol = wparam != 0;
+                0
+            }
+            GetViewEOL => self.view_eol as isize,
+            SetBufferedDraw => {
+                self.buffered_draw = wparam != 0;
+                0
+            }
+            GetBufferedDraw => self.buffered_draw as isize,
+            ZoomIn => {
+                // Upstream clamps at +60.
+                if self.zoom_level < 60 {
+                    self.zoom_level += 1;
+                }
+                0
+            }
+            ZoomOut => {
+                if self.zoom_level > -10 {
+                    self.zoom_level -= 1;
+                }
+                0
+            }
+            GetZoom => self.zoom_level as isize,
+            SetZoom => {
+                self.zoom_level = wparam as i32;
+                0
+            }
+            SetIndentationGuides => {
+                self.indentation_guides = wparam as i32;
+                0
+            }
+            GetIndentationGuides => self.indentation_guides as isize,
+            SetHighlightGuide => {
+                self.highlight_guide = wparam as isize;
+                0
+            }
+            GetHighlightGuide => self.highlight_guide,
+            SetPrintMagnification => {
+                self.print_magnification = wparam as i32;
+                0
+            }
+            GetPrintMagnification => self.print_magnification as isize,
+            SetPrintColourMode => {
+                self.print_colour_mode = wparam as i32;
+                0
+            }
+            GetPrintColourMode => self.print_colour_mode as isize,
+            SetLayoutCache => {
+                self.layout_cache = wparam as i32;
+                0
+            }
+            GetLayoutCache => self.layout_cache as isize,
+            SetTechnology => {
+                // Upstream: no action by default; the value is stored.
+                self.technology = wparam as i32;
+                0
+            }
+            GetTechnology => self.technology as isize,
+            SetPhasesDraw => {
+                self.phases_draw = wparam as i32;
+                0
+            }
+            GetPhasesDraw => self.phases_draw as isize,
+            SetFontQuality => {
+                self.font_quality = wparam as i32;
+                0
+            }
+
             // ---- Element colours ---------------------------------------------
             SetElementColour => {
                 self.element_colours.set(wparam as i32, lparam as u32);
@@ -2465,7 +2604,7 @@ impl Editor {
                 0
             }
             GetSelectionHidden => self.selection_hidden as isize,
-            SetEventMask => {
+            SetModEventMask => {
                 self.event_mask = wparam as i32;
                 0
             }
