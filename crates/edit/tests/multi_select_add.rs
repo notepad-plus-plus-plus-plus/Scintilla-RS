@@ -91,3 +91,46 @@ fn count_characters_counts_decoded_characters() {
     assert_eq!(send(&mut ed, 2633, 2, 3), 1, "snapped to the whole é");
     assert_eq!(send(&mut ed, 2633, 2, 4), 2, "é plus the emoji");
 }
+
+#[test]
+fn add_next_selects_cjk_words_and_stops_at_nbsp() {
+    let mut ed = Editor::new();
+    // The word at the caret classifies per character: the ideographs are
+    // one word, and an NBSP ends it (the byte-level walk merged them).
+    send_text(&mut ed, 2181, 0, 0, "日本語\u{a0}cd\0".as_bytes());
+    send(&mut ed, 2160, 3, 3); // caret inside the CJK word
+    send(&mut ed, 2688, 0, 0); // MultipleSelectAddNext
+    assert_eq!(send(&mut ed, 2585, 0, 0), 0, "word start");
+    assert_eq!(send(&mut ed, 2587, 0, 0), 9, "word ends at the NBSP");
+    // A caret on the NBSP after the word: ExtendWordSelect(-1, true)
+    // walks back through the word characters before it, so the CJK word
+    // is selected again (a caret after a word selects that word).
+    send(&mut ed, 2160, 9, 9);
+    send(&mut ed, 2688, 0, 0);
+    assert_eq!(send(&mut ed, 2585, 0, 0), 0, "walks back into the CJK word");
+    assert_eq!(send(&mut ed, 2587, 0, 0), 9);
+    // A caret between the NBSP and "cd" selects the "cd" word forward.
+    send(&mut ed, 2160, 11, 11);
+    send(&mut ed, 2688, 0, 0);
+    assert_eq!(send(&mut ed, 2585, 0, 0), 11);
+    assert_eq!(send(&mut ed, 2587, 0, 0), 13);
+}
+
+#[test]
+fn add_next_at_word_edge_selects_the_word_before() {
+    let mut ed = Editor::new();
+    send_text(&mut ed, 2181, 0, 0, b"alpha beta\0");
+    // A caret right after "alpha" (at the space): ExtendWordSelect(-1)
+    // walks back into the word, so the word is selected.
+    send(&mut ed, 2160, 5, 5);
+    send(&mut ed, 2688, 0, 0);
+    assert_eq!(send(&mut ed, 2585, 0, 0), 0, "word start");
+    assert_eq!(send(&mut ed, 2587, 0, 0), 5, "word end");
+    // On the punctuation run ("a -- b"): upstream selects word
+    // characters only, so the caret collapses instead of grabbing "--".
+    send_text(&mut ed, 2181, 0, 0, b"a -- b\0");
+    send(&mut ed, 2160, 3, 3); // on the dash run
+    send(&mut ed, 2688, 0, 0);
+    assert_eq!(send(&mut ed, 2650, 0, 0), 1, "dash is not a word");
+    assert_eq!(send(&mut ed, 2008, 0, 0), 3, "the caret stays");
+}

@@ -900,36 +900,15 @@ impl Editor {
     }
 
     /// The word (or run) boundaries around `caret` (upstream
-    /// `ExtendWordSelect` used by `MultipleSelectAdd`): a caret inside or at
-    /// the edge of a word expands to the word, other characters expand to
-    /// their class run.
+    /// `MultipleSelectAdd`: `ExtendWordSelect(caret, -1, true)` plus
+    /// `ExtendWordSelect(start, 1, true)`): a caret inside or at the
+    /// edge of a word expands to the word through the character-based
+    /// classification (upstream selects word characters only); any
+    /// other caret collapses to an empty selection like upstream.
     fn word_boundaries_at(&self, caret: usize) -> (usize, usize) {
-        let table = self.word_chars();
-        let len = self.doc.len();
-        let class = |pos: usize| -> u8 {
-            let b = self.doc.byte_at(pos);
-            if table[b as usize] {
-                0
-            } else if b == b' ' || b == b'\t' {
-                1
-            } else {
-                2
-            }
-        };
-        if caret >= len {
-            return (caret, caret);
-        }
-        let cls = class(caret);
-        let on_word = cls == 0 || (caret > 0 && class(caret - 1) == 0);
-        let target = if on_word { 0 } else { cls };
-        let mut start = caret;
-        while start > 0 && class(start - 1) == target {
-            start -= 1;
-        }
-        let mut end = caret;
-        while end < len && class(end) == target {
-            end += 1;
-        }
+        let words = self.word_chars();
+        let start = self.doc.extend_word_select(caret, -1, true, &words);
+        let end = self.doc.extend_word_select(start, 1, true, &words);
         (start, end)
     }
 

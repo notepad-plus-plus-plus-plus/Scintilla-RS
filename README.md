@@ -139,7 +139,11 @@ values follow):
 - Multi-selection search: `SCI_MULTIPLESELECTADDNEXT` /
   `SCI_MULTIPLESELECTADDEACH` (upstream `MultipleSelectAdd`) — with an empty
   selection or multiple selection off, the word at the caret becomes the
-  main selection; otherwise the main selection's text is searched in the
+  main selection through the character-based `ExtendWordSelect` pair with
+  `onlyWordCharacters` (a caret inside, at, or just after a word selects the
+  word through the Unicode classification — NBSP ends it; a caret on a
+  non-word run with no word behind collapses to an empty range); otherwise
+  the main selection's text is searched in the
   target range excluding the selection (after it, then before it) with the
   current search flags, each match added as the new main selection, and an
   overlapping addition trims to an empty caret like upstream
