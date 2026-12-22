@@ -390,6 +390,25 @@ values follow):
   unassigned are space (NBSP breaks words); punctuation and symbols
   are punctuation (em dashes, brackets). ASCII keeps the caller's
   word-character table.
+- Character-based word movement (upstream `Document::NextWordStart` /
+  `NextWordEnd` / `WordPartLeft` / `WordPartRight` behind the
+  `SCI_WORD*` movement commands, extend variants, and the word
+  deletion commands): the caret walks whole UTF-8 characters and
+  classifies each through `Document::WordCharacterClass` — ASCII
+  through the host's `SCI_SETWORDCHARS`/`SETWHITESPACECHARS`/
+  `SETPUNCTUATIONCHARS` byte classifier (so a custom whitespace
+  byte is crossed like a space), multi-byte through the Unicode
+  categories. NBSP therefore breaks movement runs, an em dash is a
+  punctuation run of its own, and a Unicode line separator (Zl/Zp)
+  is a new-line run exactly like `\r`/`\n` — a backward walk stops
+  before a terminator and a forward `SCI_WORDRIGHTEND` stops at the
+  next line's first word, never fusing terminator and spaces into
+  one step. `WordPart` movement treats a non-ASCII run as one
+  sub-word, and upstream's `IsWordPartSeparator` (word-class
+  punctuation — `_` by default, plus any punctuation byte the host
+  moved into the word class) is dispatched through the real
+  classifier, so the separator-skip loop crosses it together with
+  the adjacent run exactly like upstream.
 - Unicode case conversion and folding: the `casetables.rs` data is
   generated from the Unicode Character Database (Unicode 17.0.0) by
   `scripts/extract_case_tables.py`, whose `--verify` mode proves the
@@ -749,9 +768,6 @@ values follow):
 
 **Known differences from upstream** (documented choices):
 
-- Byte-level navigation: word movement classifies bytes, not decoded
-  characters; ASCII behaves exactly like upstream, multi-byte sequences move
-  per byte and count as word characters (upstream uses Unicode categories).
 - `SCI_GETLINEVISIBLE` is computed from fold levels and expansion state on the
   document side; the upstream view adds display options this engine does not
   have.

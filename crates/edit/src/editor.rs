@@ -1235,17 +1235,20 @@ impl Editor {
     }
 
     /// Computes the target position of a caret-movement command
-    /// (upstream `PositionMove`, document-based variants only).
+    /// (upstream `PositionMove`, document-based variants only). The
+    /// word commands walk whole UTF-8 characters through the
+    /// document's character-based ports (upstream `NextWordStart` /
+    /// `NextWordEnd` / `WordPartLeft` / `WordPartRight`), classified by
+    /// the host's byte classifier for ASCII and the Unicode categories
+    /// beyond.
     fn navigation_position(&mut self, command: NavCommand, pos: usize) -> usize {
-        let table = self.word_chars();
-        let hay = self.doc.bytes_to(self.doc.len());
         match command {
-            NavCommand::WordLeft => next_word_start(&table, hay, pos, -1),
-            NavCommand::WordRight => next_word_start(&table, hay, pos, 1),
-            NavCommand::WordLeftEnd => next_word_end(&table, hay, pos, -1),
-            NavCommand::WordRightEnd => next_word_end(&table, hay, pos, 1),
-            NavCommand::WordPartLeft => word_part_left(hay, pos),
-            NavCommand::WordPartRight => word_part_right(hay, pos),
+            NavCommand::WordLeft => self.doc.next_word_start(pos, -1, &self.char_classify),
+            NavCommand::WordRight => self.doc.next_word_start(pos, 1, &self.char_classify),
+            NavCommand::WordLeftEnd => self.doc.next_word_end(pos, -1, &self.char_classify),
+            NavCommand::WordRightEnd => self.doc.next_word_end(pos, 1, &self.char_classify),
+            NavCommand::WordPartLeft => self.doc.word_part_left(pos, &self.char_classify),
+            NavCommand::WordPartRight => self.doc.word_part_right(pos, &self.char_classify),
             NavCommand::Home => self
                 .doc
                 .position_from_line(self.doc.line_from_position(pos)),
@@ -5924,41 +5927,6 @@ enum NavCommand {
     DocumentEnd,
 }
 
-/// Character classes for word navigation, mirroring the upstream
-/// `CharacterClass` / `CharClassify` defaults.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CharClass {
-    NewLine,
-    Space,
-    Word,
-    Punctuation,
-}
-
-fn classify(table: &[bool; 256], b: u8) -> CharClass {
-    match b {
-        b'\r' | b'\n' => CharClass::NewLine,
-        b if b <= b' ' || b == 0x7F => CharClass::Space,
-        b if table[b as usize] => CharClass::Word,
-        _ => CharClass::Punctuation,
-    }
-}
-
-/// Upstream `IsPunctuation`: the ASCII punctuation set (includes `_`).
-fn is_punctuation(b: u8) -> bool {
-    matches!(b, b'!'..=b'/' | b':'..=b'@' | b'['..=b'`' | b'{'..=b'~')
-}
-
-/// Upstream `IsASpace`.
-fn is_a_space(b: u8) -> bool {
-    b == b' ' || (0x09..=0x0D).contains(&b)
-}
-
-/// Upstream `IsWordPartSeparator`: a word-class punctuation byte, which for
-/// ASCII is exactly `_`.
-fn is_word_part_separator(b: u8) -> bool {
-    b == b'_'
-}
-
 /// Upstream `Editor::FindText` search core over an explicit range: a
 /// forward search when `start <= end`, a backward one otherwise. Regexes
 /// work in both directions; the target is not modified.
@@ -6001,178 +5969,6 @@ fn nul_terminated_input<'b>(io: &MessageIO<'b>) -> &'b [u8] {
     } else {
         io.input
     }
-}
-
-/// Upstream `Document::NextWordStart`: movement by whole words, crossing
-/// space runs. Byte-level port; multi-byte sequences move per byte.
-fn next_word_start(table: &[bool; 256], hay: &[u8], mut pos: usize, delta: i32) -> usize {
-    let class = |b: u8| classify(table, b);
-    if delta < 0 {
-        while pos > 0 && class(hay[pos - 1]) == CharClass::Space {
-            pos -= 1;
-        }
-        if pos > 0 {
-            let cc_start = class(hay[pos - 1]);
-            while pos > 0 && class(hay[pos - 1]) == cc_start {
-                pos -= 1;
-            }
-        }
-    } else if pos < hay.len() {
-        let cc_start = class(hay[pos]);
-        while pos < hay.len() && class(hay[pos]) == cc_start {
-            pos += 1;
-        }
-        while pos < hay.len() && class(hay[pos]) == CharClass::Space {
-            pos += 1;
-        }
-    }
-    pos
-}
-
-/// Upstream `Document::NextWordEnd`: movement to word ends.
-fn next_word_end(table: &[bool; 256], hay: &[u8], mut pos: usize, delta: i32) -> usize {
-    let class = |b: u8| classify(table, b);
-    if delta < 0 {
-        if pos > 0 {
-            let cc_start = class(hay[pos - 1]);
-            if cc_start != CharClass::Space {
-                while pos > 0 && class(hay[pos - 1]) == cc_start {
-                    pos -= 1;
-                }
-            }
-            while pos > 0 && class(hay[pos - 1]) == CharClass::Space {
-                pos -= 1;
-            }
-        }
-    } else {
-        while pos < hay.len() && class(hay[pos]) == CharClass::Space {
-            pos += 1;
-        }
-        if pos < hay.len() {
-            let cc_start = class(hay[pos]);
-            while pos < hay.len() && class(hay[pos]) == cc_start {
-                pos += 1;
-            }
-        }
-    }
-    pos
-}
-
-/// Upstream `Document::WordPartLeft`: movement to camel-case word parts.
-fn word_part_left(hay: &[u8], mut pos: usize) -> usize {
-    if pos == 0 {
-        return 0;
-    }
-    pos -= 1;
-    if is_word_part_separator(hay[pos]) {
-        while pos > 0 && is_word_part_separator(hay[pos - 1]) {
-            pos -= 1;
-        }
-    }
-    if pos > 0 {
-        let ce = hay[pos];
-        pos -= 1;
-        let next = |p: usize| hay.get(p).copied().unwrap_or(b' ');
-        if ce.is_ascii_lowercase() {
-            while pos > 0 && next(pos).is_ascii_lowercase() {
-                pos -= 1;
-            }
-            if !next(pos).is_ascii_uppercase() && !next(pos).is_ascii_lowercase() {
-                pos += 1;
-            }
-        } else if ce.is_ascii_uppercase() {
-            while pos > 0 && next(pos).is_ascii_uppercase() {
-                pos -= 1;
-            }
-            if !next(pos).is_ascii_uppercase() {
-                pos += 1;
-            }
-        } else if ce.is_ascii_digit() {
-            while pos > 0 && next(pos).is_ascii_digit() {
-                pos -= 1;
-            }
-            if !next(pos).is_ascii_digit() {
-                pos += 1;
-            }
-        } else if is_punctuation(ce) {
-            while pos > 0 && is_punctuation(next(pos)) {
-                pos -= 1;
-            }
-            if !is_punctuation(next(pos)) {
-                pos += 1;
-            }
-        } else if is_a_space(ce) {
-            while pos > 0 && is_a_space(next(pos)) {
-                pos -= 1;
-            }
-            if !is_a_space(next(pos)) {
-                pos += 1;
-            }
-        } else if ce >= 0x80 {
-            while pos > 0 && next(pos) >= 0x80 {
-                pos -= 1;
-            }
-            if next(pos) < 0x80 {
-                pos += 1;
-            }
-        } else {
-            pos += 1;
-        }
-    }
-    pos
-}
-
-/// Upstream `Document::WordPartRight`: movement to camel-case word parts.
-fn word_part_right(hay: &[u8], mut pos: usize) -> usize {
-    if is_word_part_separator(*hay.get(pos).unwrap_or(&b' ')) {
-        while pos < hay.len() && is_word_part_separator(hay[pos]) {
-            pos += 1;
-        }
-    }
-    let Some(ce) = hay.get(pos).copied() else {
-        return pos;
-    };
-    if ce >= 0x80 {
-        while pos < hay.len() && hay[pos] >= 0x80 {
-            pos += 1;
-        }
-    } else if ce.is_ascii_lowercase() {
-        while pos < hay.len() && hay[pos].is_ascii_lowercase() {
-            pos += 1;
-        }
-    } else if ce.is_ascii_uppercase() {
-        if hay.get(pos + 1).is_some_and(|&b| b.is_ascii_lowercase()) {
-            pos += 1;
-            while pos < hay.len() && hay[pos].is_ascii_lowercase() {
-                pos += 1;
-            }
-        } else {
-            while pos < hay.len() && hay[pos].is_ascii_uppercase() {
-                pos += 1;
-            }
-        }
-        if hay.get(pos).is_some_and(|&b| b.is_ascii_lowercase())
-            && pos > 0
-            && hay[pos - 1].is_ascii_uppercase()
-        {
-            pos -= 1;
-        }
-    } else if ce.is_ascii_digit() {
-        while pos < hay.len() && hay[pos].is_ascii_digit() {
-            pos += 1;
-        }
-    } else if is_punctuation(ce) {
-        while pos < hay.len() && is_punctuation(hay[pos]) {
-            pos += 1;
-        }
-    } else if is_a_space(ce) {
-        while pos < hay.len() && is_a_space(hay[pos]) {
-            pos += 1;
-        }
-    } else {
-        pos += 1;
-    }
-    pos
 }
 
 /// Upstream `Document::VCHomePosition`: alternating between the first

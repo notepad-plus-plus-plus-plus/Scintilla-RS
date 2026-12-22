@@ -6,6 +6,7 @@
 //! boundaries.
 
 use crate::change_history::ChangeHistory;
+use crate::charclass::{CLASS_PUNCTUATION, CLASS_SPACE, CLASS_WORD, CharClassify};
 use crate::decorations::Decorations;
 use crate::gapvec::GapVec;
 use crate::notification::{Modification, modification_flags};
@@ -1789,6 +1790,277 @@ impl Document {
             && self.is_word_end_at(end, word_chars)
     }
 
+    // ------------------------------------------------------------------
+    // Word movement (upstream `Document::NextWordStart` / `NextWordEnd`
+    // / `WordPartLeft` / `WordPartRight` behind the `SCI_WORD*` movement
+    // commands): the caret walks whole UTF-8 characters, classified by
+    // upstream `WordCharacterClass` — ASCII through the host's byte
+    // classifier (which honors `SCI_SETWORDCHARS` and friends),
+    // multi-byte through the Unicode categories, so NBSP separates
+    // words, an em dash is punctuation, and a Unicode line separator is
+    // a terminator run.
+    // ------------------------------------------------------------------
+
+    /// Upstream `Document::CharacterAfter`: the character starting at
+    /// `pos`, as a code point and byte width. At and past the document
+    /// end it is upstream `characterEmpty` — (0, 0).
+    fn character_after(&self, pos: usize) -> (u32, usize) {
+        match crate::charcategory::decode_utf8_at(|i| self.byte_at_opt(i), pos) {
+            Some((ch, width)) => (ch, width),
+            None => (0, 0),
+        }
+    }
+
+    /// Upstream `Document::CharacterBefore`: the character ending at
+    /// `pos`, as a code point and byte width ((0, 0) at the start).
+    /// Stray continuation bytes keep upstream's one-byte replacement
+    /// character.
+    fn character_before(&self, pos: usize) -> (u32, usize) {
+        if pos == 0 {
+            return (0, 0);
+        }
+        let width = self.width_before(pos);
+        let ch = crate::charcategory::decode_utf8_at(|i| self.byte_at_opt(i), pos - width)
+            .map(|(ch, _)| ch)
+            .unwrap_or(0xFFFD);
+        (ch, width)
+    }
+
+    /// Upstream `Document::WordCharacterClass` over a decoded
+    /// character: ASCII through the host's byte classifier, otherwise
+    /// the Unicode categories mapped onto the same class constants.
+    fn movement_class(&self, ch: u32, cc: &CharClassify) -> u8 {
+        if ch < 0x80 {
+            cc.class_of(ch as u8)
+        } else {
+            crate::charcategory::word_class(ch).unwrap_or(CLASS_PUNCTUATION)
+        }
+    }
+
+    /// Upstream `Document::IsWordPartSeparator`: a word-class character
+    /// that is ASCII punctuation — `_` with the default tables, plus any
+    /// punctuation character the host has moved into the word class.
+    fn is_word_part_separator(&self, ch: u32, cc: &CharClassify) -> bool {
+        self.movement_class(ch, cc) == CLASS_WORD && is_ascii_punctuation(ch)
+    }
+
+    /// Upstream `Document::NextWordStart` behind `SCI_WORDLEFT` /
+    /// `SCI_WORDRIGHT`: movement by whole words, crossing space runs.
+    /// A line terminator is its own class, so a backward walk stops
+    /// before it and a forward walk stops at the first non-space
+    /// character of the next line.
+    pub fn next_word_start(&self, mut pos: usize, delta: isize, cc: &CharClassify) -> usize {
+        if delta < 0 {
+            while pos > 0 {
+                let (ch, width) = self.character_before(pos);
+                if self.movement_class(ch, cc) != CLASS_SPACE {
+                    break;
+                }
+                pos -= width;
+            }
+            if pos > 0 {
+                let (ch, _) = self.character_before(pos);
+                let cc_start = self.movement_class(ch, cc);
+                while pos > 0 {
+                    let (ch, width) = self.character_before(pos);
+                    if self.movement_class(ch, cc) != cc_start {
+                        break;
+                    }
+                    pos -= width;
+                }
+            }
+        } else {
+            let (ch, _) = self.character_after(pos);
+            let cc_start = self.movement_class(ch, cc);
+            while pos < self.len() {
+                let (ch, width) = self.character_after(pos);
+                if self.movement_class(ch, cc) != cc_start {
+                    break;
+                }
+                pos += width;
+            }
+            while pos < self.len() {
+                let (ch, width) = self.character_after(pos);
+                if self.movement_class(ch, cc) != CLASS_SPACE {
+                    break;
+                }
+                pos += width;
+            }
+        }
+        pos
+    }
+
+    /// Upstream `Document::NextWordEnd` behind `SCI_WORDLEFTEND` /
+    /// `SCI_WORDRIGHTEND`: movement to the far edge of the nearest
+    /// word run.
+    pub fn next_word_end(&self, mut pos: usize, delta: isize, cc: &CharClassify) -> usize {
+        if delta < 0 {
+            if pos > 0 {
+                let (ch, _) = self.character_before(pos);
+                let cc_start = self.movement_class(ch, cc);
+                if cc_start != CLASS_SPACE {
+                    while pos > 0 {
+                        let (ch, width) = self.character_before(pos);
+                        if self.movement_class(ch, cc) != cc_start {
+                            break;
+                        }
+                        pos -= width;
+                    }
+                }
+                while pos > 0 {
+                    let (ch, width) = self.character_before(pos);
+                    if self.movement_class(ch, cc) != CLASS_SPACE {
+                        break;
+                    }
+                    pos -= width;
+                }
+            }
+        } else {
+            while pos < self.len() {
+                let (ch, width) = self.character_after(pos);
+                if self.movement_class(ch, cc) != CLASS_SPACE {
+                    break;
+                }
+                pos += width;
+            }
+            if pos < self.len() {
+                let (ch, _) = self.character_after(pos);
+                let cc_start = self.movement_class(ch, cc);
+                while pos < self.len() {
+                    let (ch, width) = self.character_after(pos);
+                    if self.movement_class(ch, cc) != cc_start {
+                        break;
+                    }
+                    pos += width;
+                }
+            }
+        }
+        pos
+    }
+
+    /// Upstream `Document::WordPartLeft` behind `SCI_WORDPARTLEFT`:
+    /// movement to the previous sub-word boundary, one character at a
+    /// time — separators first, then a whole run of the kind the
+    /// movement started in (a non-ASCII run counts as one part).
+    pub fn word_part_left(&self, mut pos: usize, cc: &CharClassify) -> usize {
+        if pos > 0 {
+            pos -= self.character_before(pos).1;
+            let ce_start = self.character_after(pos).0;
+            if self.is_word_part_separator(ce_start, cc) {
+                while pos > 0 && self.is_word_part_separator(self.character_after(pos).0, cc) {
+                    pos -= self.character_before(pos).1;
+                }
+            }
+            if pos > 0 {
+                let ce_start = self.character_after(pos).0;
+                pos -= self.character_before(pos).1;
+                if is_ascii_lower(ce_start) {
+                    while pos > 0 && is_ascii_lower(self.character_after(pos).0) {
+                        pos -= self.character_before(pos).1;
+                    }
+                    let after = self.character_after(pos).0;
+                    if !is_ascii_upper(after) && !is_ascii_lower(after) {
+                        pos += self.character_after(pos).1;
+                    }
+                } else if is_ascii_upper(ce_start) {
+                    while pos > 0 && is_ascii_upper(self.character_after(pos).0) {
+                        pos -= self.character_before(pos).1;
+                    }
+                    if !is_ascii_upper(self.character_after(pos).0) {
+                        pos += self.character_after(pos).1;
+                    }
+                } else if is_ascii_digit(ce_start) {
+                    while pos > 0 && is_ascii_digit(self.character_after(pos).0) {
+                        pos -= self.character_before(pos).1;
+                    }
+                    if !is_ascii_digit(self.character_after(pos).0) {
+                        pos += self.character_after(pos).1;
+                    }
+                } else if is_ascii_punctuation(ce_start) {
+                    while pos > 0 && is_ascii_punctuation(self.character_after(pos).0) {
+                        pos -= self.character_before(pos).1;
+                    }
+                    if !is_ascii_punctuation(self.character_after(pos).0) {
+                        pos += self.character_after(pos).1;
+                    }
+                } else if is_ascii_space(ce_start) {
+                    while pos > 0 && is_ascii_space(self.character_after(pos).0) {
+                        pos -= self.character_before(pos).1;
+                    }
+                    if !is_ascii_space(self.character_after(pos).0) {
+                        pos += self.character_after(pos).1;
+                    }
+                } else if !is_ascii(ce_start) {
+                    while pos > 0 && !is_ascii(self.character_after(pos).0) {
+                        pos -= self.character_before(pos).1;
+                    }
+                    if is_ascii(self.character_after(pos).0) {
+                        pos += self.character_after(pos).1;
+                    }
+                } else {
+                    pos += self.character_after(pos).1;
+                }
+            }
+        }
+        pos
+    }
+
+    /// Upstream `Document::WordPartRight` behind `SCI_WORDPARTRIGHT`:
+    /// movement to the next sub-word boundary, one character at a time —
+    /// separators first, then a whole run of the kind the movement
+    /// started in (an uppercase run ending in a lowercase character
+    /// stops before it; a non-ASCII run counts as one part).
+    pub fn word_part_right(&self, mut pos: usize, cc: &CharClassify) -> usize {
+        let length = self.len();
+        let mut ce_start = self.character_after(pos);
+        if self.is_word_part_separator(ce_start.0, cc) {
+            while pos < length && self.is_word_part_separator(self.character_after(pos).0, cc) {
+                pos += self.character_after(pos).1;
+            }
+            ce_start = self.character_after(pos);
+        }
+        if !is_ascii(ce_start.0) {
+            while pos < length && !is_ascii(self.character_after(pos).0) {
+                pos += self.character_after(pos).1;
+            }
+        } else if is_ascii_lower(ce_start.0) {
+            while pos < length && is_ascii_lower(self.character_after(pos).0) {
+                pos += self.character_after(pos).1;
+            }
+        } else if is_ascii_upper(ce_start.0) {
+            if is_ascii_lower(self.character_after(pos + ce_start.1).0) {
+                pos += self.character_after(pos).1;
+                while pos < length && is_ascii_lower(self.character_after(pos).0) {
+                    pos += self.character_after(pos).1;
+                }
+            } else {
+                while pos < length && is_ascii_upper(self.character_after(pos).0) {
+                    pos += self.character_after(pos).1;
+                }
+            }
+            if is_ascii_lower(self.character_after(pos).0)
+                && is_ascii_upper(self.character_before(pos).0)
+            {
+                pos -= self.character_before(pos).1;
+            }
+        } else if is_ascii_digit(ce_start.0) {
+            while pos < length && is_ascii_digit(self.character_after(pos).0) {
+                pos += self.character_after(pos).1;
+            }
+        } else if is_ascii_punctuation(ce_start.0) {
+            while pos < length && is_ascii_punctuation(self.character_after(pos).0) {
+                pos += self.character_after(pos).1;
+            }
+        } else if is_ascii_space(ce_start.0) {
+            while pos < length && is_ascii_space(self.character_after(pos).0) {
+                pos += self.character_after(pos).1;
+            }
+        } else {
+            pos += self.character_after(pos).1;
+        }
+        pos
+    }
+
     /// The UTF-8 width of the character ending at `end`.
     fn width_before(&self, end: usize) -> usize {
         let mut lead = end - 1;
@@ -2627,4 +2899,35 @@ impl Document {
 /// word or punctuation character (space never starts or ends a word).
 fn is_word_edge(cc: u8, cc_next: u8) -> bool {
     cc != cc_next && (cc == 2 || cc == 3)
+}
+
+/// Upstream `IsPunctuation` over a decoded character: the ASCII
+/// punctuation set (which includes `_`).
+fn is_ascii_punctuation(ch: u32) -> bool {
+    matches!(ch, 0x21..=0x2F | 0x3A..=0x40 | 0x5B..=0x60 | 0x7B..=0x7E)
+}
+
+/// Upstream `IsASCII`.
+fn is_ascii(ch: u32) -> bool {
+    ch < 0x80
+}
+
+/// Upstream `IsUpperCase`.
+fn is_ascii_upper(ch: u32) -> bool {
+    (0x41..=0x5A).contains(&ch)
+}
+
+/// Upstream `IsLowerCase`.
+fn is_ascii_lower(ch: u32) -> bool {
+    (0x61..=0x7A).contains(&ch)
+}
+
+/// Upstream `IsADigit`.
+fn is_ascii_digit(ch: u32) -> bool {
+    (0x30..=0x39).contains(&ch)
+}
+
+/// Upstream `IsASpace`.
+fn is_ascii_space(ch: u32) -> bool {
+    ch == 0x20 || (0x09..=0x0D).contains(&ch)
 }

@@ -254,12 +254,12 @@ fn word_part_navigation_camel_case() {
     // From the separator, the "two" run continues to the word end.
     send(&mut ed, 2392, 0, 0);
     assert_eq!(send(&mut ed, 2008, 0, 0), 17);
-    // SCI_WORDPARTLEFT from the end: upstream steps 17 -> 14 -> 13 (the
-    // separator lands as punctuation) -> 10 -> 9 -> 5 -> 0.
+    // SCI_WORDPARTLEFT from the end: the character-based walk steps
+    // 17 -> 14 (start of "two") -> 10 (start of "one": the '_' run is
+    // crossed by the separator-skip loop, which continues into the
+    // previous word run) -> 9 (the space) -> 5 (the hump) -> 0.
     send(&mut ed, 2390, 0, 0);
     assert_eq!(send(&mut ed, 2008, 0, 0), 14);
-    send(&mut ed, 2390, 0, 0);
-    assert_eq!(send(&mut ed, 2008, 0, 0), 13);
     send(&mut ed, 2390, 0, 0);
     assert_eq!(send(&mut ed, 2008, 0, 0), 10);
     send(&mut ed, 2390, 0, 0);
