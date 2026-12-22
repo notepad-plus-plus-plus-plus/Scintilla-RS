@@ -52,3 +52,19 @@ adopting a newer Unicode release, then run the full test suite.
 GitHub Actions runs `fmt`, `clippy -D warnings`, and the test suite on Linux and
 Windows for pushes to `develop` and pull requests targeting `develop`. A library
 crate does not publish application releases; there is no release pipeline yet.
+
+## Benchmarks
+
+`crates/edit/benches/` holds a dependency-free benchmark harness for the
+large-document search paths (10 MiB mixed ASCII/Unicode corpus by default).
+Run it after performance-sensitive changes and record before/after numbers
+in the pull request:
+
+```sh
+cargo bench -p notepadrust-edit
+```
+
+`BENCH_MB=<n>` overrides the corpus size (useful for quick comparisons). The
+harness skips itself in debug builds, so `cargo test --all-targets` is never
+slowed down by it. Timing numbers are informational; the harness never
+fails a build.
