@@ -77,12 +77,32 @@ pub enum Error {
 
 /// Counts the line slots removed by deleting `bytes` at `start`, mirroring
 /// the upstream `CellBuffer::DeleteChars` line bookkeeping: one slot per
-/// terminator sequence fully inside the range, plus the fixup when the
-/// deletion splices a `\r` directly before a `\n`. Returns the first
-/// removed slot index and the count.
-fn removed_line_slots(bytes: &[u8], start: usize, ch_before: u8, ch_after: u8) -> (usize, usize) {
+/// terminator sequence fully inside the range, the skip when a deleted
+/// `\r` is followed by a surviving `\n` (half of a CRLF pair), the
+/// ignoreNL skip when the range begins by deleting the `\n` of a pair,
+/// and the fixup when the deletion fuses a surviving `\r` directly
+/// before the range with a surviving `\n` directly after it.
+///
+/// `start_at_line_start` says the range begins exactly at a line start;
+/// the anchor selects the line that merges away: the deleted-from line
+/// itself for whole-line ranges (upstream `RemoveLine` keeps its marker
+/// merge-up behaviour pinned in the tests), otherwise the line that
+/// started after the first removed terminator sequence. Returns the
+/// anchor position and the count.
+fn removed_line_slots(
+    bytes: &[u8],
+    start: usize,
+    ch_before: u8,
+    ch_after: u8,
+    start_at_line_start: bool,
+) -> (usize, usize) {
     let mut count = 0usize;
-    let mut first_term: Option<usize> = None;
+    let mut first_anchor: Option<usize> = None;
+    let mut anchor = |pos: usize| {
+        if first_anchor.is_none() {
+            first_anchor = Some(pos);
+        }
+    };
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes[i] {
@@ -96,9 +116,11 @@ fn removed_line_slots(bytes: &[u8], start: usize, ch_before: u8, ch_after: u8) -
                 };
                 if partner != Some(b'\n') {
                     count += 1;
-                    if first_term.is_none() {
-                        first_term = Some(start + i);
-                    }
+                    anchor(if start_at_line_start {
+                        start + i
+                    } else {
+                        start + i + 1
+                    });
                 }
             }
             b'\n' => {
@@ -106,17 +128,37 @@ fn removed_line_slots(bytes: &[u8], start: usize, ch_before: u8, ch_after: u8) -
                 // the `\r` of a pair is not a removal on its own.
                 if !(i == 0 && ch_before == b'\r') {
                     count += 1;
-                    if first_term.is_none() {
-                        first_term = Some(start + i);
-                    }
+                    // Mid-line ranges merge away the line that starts after
+                    // the terminator (a pair's LF ends there too).
+                    anchor(if start_at_line_start {
+                        start + i
+                    } else {
+                        start + i + 1
+                    });
                 }
             }
             _ => {}
         }
         i += 1;
     }
-    let _ = ch_after; // only used through the partner rule above
-    match first_term {
+    // Upstream fixup: a surviving `\r` directly before the range and a
+    // surviving `\n` directly after it fuse into one CRLF pair when the
+    // range between them disappears, so the line that began at the seam
+    // merges into the pair. When the range begins by deleting the `\n`
+    // of the `\r`'s own pair (the ignoreNL case), it is the pair's old
+    // start at `start + 1` that merges instead.
+    if ch_before == b'\r' && ch_after == b'\n' {
+        let fusion_pos = if bytes.first() == Some(&b'\n') {
+            start + 1
+        } else {
+            start
+        };
+        count += 1;
+        if first_anchor.is_none_or(|t| fusion_pos < t) {
+            first_anchor = Some(fusion_pos);
+        }
+    }
+    match first_anchor {
         Some(pos) => (pos, count),
         None => (0, 0),
     }
@@ -706,7 +748,9 @@ impl Document {
             0
         };
         let ch_after = self.byte_at(end);
-        let removal = removed_line_slots(&removed_bytes, start, ch_before, ch_after);
+        let starts_on_line = self.line_starts.binary_search(&start).is_ok();
+        let removal =
+            removed_line_slots(&removed_bytes, start, ch_before, ch_after, starts_on_line);
         // The first removed slot is the line containing the first removed
         // terminator.
         let removal = match removal {
@@ -737,7 +781,9 @@ impl Document {
             0
         };
         let ch_after = self.byte_at(end);
-        let removal = removed_line_slots(&removed.bytes, start, ch_before, ch_after);
+        let starts_on_line = self.line_starts.binary_search(&start).is_ok();
+        let removal =
+            removed_line_slots(&removed.bytes, start, ch_before, ch_after, starts_on_line);
         // The first removed slot is the line containing the first removed
         // terminator.
         let removal = match removal {
@@ -793,20 +839,43 @@ impl Document {
     // ------------------------------------------------------------------
 
     fn update_line_starts_insert(&mut self, pos: usize, bytes: &[u8]) {
-        // Existing line starts at or before `pos` are untouched; starts after
-        // `pos` shift by the inserted length. Line ends inside the inserted
-        // bytes contribute new starts.
-        let i0 = self.line_starts.partition_point(|&s| s <= pos);
+        // Runs after the text is in place, so the byte before the seam is
+        // unchanged and the byte that was at `pos` has moved to
+        // `pos + bytes.len()`.
+        let ch_before = if pos > 0 { self.byte_at(pos - 1) } else { 0 };
+        let ch_at = self.byte_at(pos + bytes.len());
+        // Upstream seam fixup: inserting inside a CRLF pair without a
+        // leading `\n` re-pairing it leaves the `\r` a lone terminator,
+        // so the pair's line splits and a new start appears at `pos`.
+        let split_pair = ch_before == b'\r' && ch_at == b'\n' && bytes.first() != Some(&b'\n');
+        // Upstream merge: a lone `\r` directly before the seam pairs with
+        // a leading `\n` in the inserted bytes (upstream SetLineStart);
+        // the line that began at `pos` then begins after the inserted
+        // `\n` instead, with no line-count change.
+        let merge_pair = ch_before == b'\r' && ch_at != b'\n' && bytes.first() == Some(&b'\n');
         let mut new_starts: Vec<usize> = Vec::new();
+        if split_pair {
+            new_starts.push(pos);
+        }
         for (idx, &b) in bytes.iter().enumerate() {
             if b == b'\n' || b == b'\r' {
-                // A CRLF pair contributes one line start (at the LF).
-                if b == b'\r' && bytes.get(idx + 1) == Some(&b'\n') {
+                if merge_pair && idx == 0 {
+                    // The leading `\n` only pairs the preceding `\r`;
+                    // it moves the stale start at `pos` (fixed below).
                     continue;
                 }
-                new_starts.push(pos + idx + 1);
+                // A `\r` pairs forward when followed by an `\n` inside the
+                // inserted bytes or by the surviving `\n` at the far seam;
+                // a CRLF pair contributes one line start (at the LF).
+                let pairs_forward = b == b'\r'
+                    && (bytes.get(idx + 1) == Some(&b'\n')
+                        || (idx + 1 == bytes.len() && ch_at == b'\n'));
+                if !pairs_forward {
+                    new_starts.push(pos + idx + 1);
+                }
             }
         }
+        let i0 = self.line_starts.partition_point(|&s| s <= pos);
         let inherit_line = self.line_from_position(pos);
         // New lines inherit the metadata of the line they were split from.
         self.markers.insert_lines(i0, new_starts.len());
@@ -822,6 +891,14 @@ impl Document {
         let shift_from = i0 + new_starts.len();
         for start in &mut self.line_starts[shift_from..] {
             *start += bytes.len();
+        }
+        if merge_pair {
+            // The stale start at `pos` survived the shift untouched (it is
+            // at or before `pos`); it now belongs after the inserted `\n`.
+            let stale = self.line_starts.partition_point(|&s| s < pos);
+            if self.line_starts.get(stale) == Some(&pos) {
+                self.line_starts[stale] = pos + 1;
+            }
         }
     }
 
