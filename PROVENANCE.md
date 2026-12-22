@@ -12,6 +12,7 @@ Original code in this repository is licensed under your choice of
 | --- | --- | --- | --- |
 | Original Rust code | everything except the rows below | independently written for this project | MIT OR Apache-2.0 |
 | `SCI_*` message numbers, `SCFIND_*` flag values | `crates/edit/src/messages.rs`, `crates/edit/src/search.rs` | numeric compatibility identifiers required for host interoperability | facts, not copyrightable expression |
+| Case-conversion data | `crates/edit/src/casetables.rs` | generated from the Unicode Character Database (Unicode 17.0.0) by `scripts/extract_case_tables.py`; the script's `--verify` mode re-proves the checked-in tables against the UCD text files on demand | Unicode data © Unicode, Inc., under the [Unicode License](https://www.unicode.org/license.txt); the Rust encoding is first-party |
 | Behavioural test expectations | `crates/edit/tests/**` | written against the documented behaviour of the classic editing-component message interface | MIT OR Apache-2.0 |
 
 ## Notes
@@ -19,7 +20,11 @@ Original code in this repository is licensed under your choice of
 - This repository contains **no third-party source code**. The message
   numbers and flag values it dispatches follow the widely documented
   editing-component message interface so host code can be ported without
-  changes; numeric identifiers are not copyrightable expression.
+  changes; numeric identifiers are not copyrightable expression. The
+  case-conversion data in `casetables.rs` carries no third-party
+  expression either: it is generated from the Unicode Character
+  Database's case-mapping facts and stays re-verifiable against them
+  through the committed generator.
 - No upstream project is affiliated with, endorsing, or sponsoring this
   repository.
 - If a future contribution introduces third-party material, it must be

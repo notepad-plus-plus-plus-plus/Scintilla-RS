@@ -31,6 +31,22 @@ Keep `Cargo.lock` committed so local and CI builds resolve the same dependency
 graph. The dependency set is intentionally small (`regex`, `thiserror`); do not
 add dependencies without a concrete requirement recorded in `AGENTS.md`.
 
+## Case-conversion tables
+
+The case-conversion data in `crates/edit/src/casetables.rs` is generated from
+the Unicode Character Database, not maintained by hand. To re-verify the
+checked-in tables against a UCD text-file directory (download one release from
+<https://www.unicode.org/Public/>, e.g. `17.0.0/ucd`, containing
+`UnicodeData.txt`, `SpecialCasing.txt`, and `CaseFolding.txt`):
+
+```sh
+python3 scripts/extract_case_tables.py --verify crates/edit/src/casetables.rs --ucd-dir <ucd-dir>
+```
+
+Without `--ucd-dir` the script uses the host Python's `unicodedata` (the UCD
+version the host Python ships). Regenerate the file with `--write` after
+adopting a newer Unicode release, then run the full test suite.
+
 ## CI
 
 GitHub Actions runs `fmt`, `clippy -D warnings`, and the test suite on Linux and
