@@ -31,14 +31,20 @@ assume message coverage beyond the messages listed in
 Honest status per the staged-compatibility policy. Do not assume coverage
 beyond what is listed here.
 
-**Implemented and tested** (message numbers locked against the upstream header
-bundled with Notepad++):
+**Implemented and tested** (message numbers locked against the widely
+documented editing-component message interface the engine's `SCI_*`
+values follow):
 
 - Text model: UTF-8 documents, gap-buffer text and style storage, insert /
   insert-at-caret / append / replace-selection / set-text / clear-all,
   character-boundary checks, `SCI_GETCHARAT`, `SCI_GETSTYLEAT`.
 - Lines: mixed LF / CRLF / CR endings, line count / length / text /
   end-position, line starts maintained through edits, `SCI_CONVERTEOLS`.
+  The line-start bookkeeping matches an exhaustive oracle: an oracle test
+  walks every possible deletion range and terminator-fragment insertion
+  seam over documents with mixed endings (half-pair deletions, adjacent
+  terminators, `\r\r` sequences) and compares line starts, lengths, and
+  undo round-trips against a fresh scan of the resulting text.
 - Undo: linear history with typing-run coalescing, `SCI_BEGINUNDOACTION`
   groups, collection toggle, save points, `SCI_GETMODIFY`, undo/redo through
   edits of every kind.
@@ -62,7 +68,9 @@ bundled with Notepad++):
 - Search: literal and regex search with upstream `SCFIND_*` flags, whole-word
   and word-start, target API, `SCI_SEARCHINTARGET`, `SCI_REPLACETARGET`,
   `SCI_REPLACETARGETRE`, `SCI_SEARCHNEXT` / `SCI_SEARCHPREV`,
-  `SCI_TARGETWHOLEDOCUMENT`, custom word characters.
+  `SCI_TARGETWHOLEDOCUMENT`, custom word characters. Regex search runs on
+  the approved `fancy-regex` engine, so backreferences and look-around
+  work; case-insensitive search folds full Unicode case (literal and regex).
 - Document state: read-only, EOL mode, UTF-8 code page, tab width.
 - Indicators: run-based decorations per indicator id (upstream
   `Decoration` / `RunStyles` semantics — trimmed `FillRange` results,
@@ -278,7 +286,7 @@ bundled with Notepad++):
 - Lexer-instance contract (upstream `ILexer5` through
   `LexInterface`/`LexState`): a new `lexer_instance` trait takes the
   place of the `SCI_SETILEXER` pointer handoff — raw C pointers cannot
-  cross the crate boundary, so the Lexilla-RS crate attaches its
+  cross the crate boundary, so the Syntax crate attaches its
   lexers through `Editor::set_lexer`. With an instance attached the
   whole lexer surface becomes instance-backed exactly like upstream:
   `SCI_GETLEXER`/`SCI_GETLEXERLANGUAGE` report the instance,
@@ -432,7 +440,7 @@ bundled with Notepad++):
   replace contract; headless it performs the target replace) complete
   the editing surface.
 - Lexer describe and sub-style surface: the 40xx block lands in the
-  engine as real storage the Lexilla-RS instance reads and writes
+  engine as real storage the Syntax instance reads and writes
   through the new `Editor::lex_state_mut()` accessor (there is no
   upstream `SCI_SETLEXERLANGUAGE` message — the language travels with
   the ILexer instance). Sub-styles (`SCI_ALLOCATESUBSTYLES` through
@@ -549,7 +557,7 @@ bundled with Notepad++):
   `SCI_SET/GETHOTSPOTACTIVEFORE`/`ACTIVEBACK` written through the element
   store (`Element::HotSpotActive`/`Back`, `use=0` resets).
 - The lexer-interface surface (`lexer.rs`): the property bag and keyword
-  lists the Lexilla-RS instance reads. `SCI_SETPROPERTY` (key and value
+  lists the Syntax instance reads. `SCI_SETPROPERTY` (key and value
   NUL-separated in the input buffer), `SCI_GETPROPERTY`/
   `GETPROPERTYEXPANDED`, `SCI_GETPROPERTYINT` (trimmed parse with a
   default), `SCI_SETKEYWORDS` (word lists 0..=8, crate-API readable),
@@ -740,30 +748,34 @@ bundled with Notepad++):
 - `SCI_GETLINEVISIBLE` is computed from fold levels and expansion state on the
   document side; the upstream view adds display options this engine does not
   have.
-- Regex `SCFIND_POSIX` / `SCFIND_CXX11REGEX` select the same engine
-  (leftmost-first, not POSIX leftmost-longest); case-insensitive literal
-  search folds ASCII only.
-- Deletions that split a CRLF pair across the range boundary follow the
-  upstream rule for the common cases; the full straddle matrix is not yet
-  verified.
+- Regex search runs on the approved `fancy-regex` engine: backreferences
+  and look-around are supported, and matching is leftmost-first.
+  `SCFIND_POSIX` and `SCFIND_CXX11REGEX` are accepted and select the same
+  syntax (they do not switch bracket-escaping or leftmost-longest
+  semantics).
+- Case-insensitive literal search folds the full Unicode case fold
+  (length-changing mappings included, so `straße` matches `STRASSE` and
+  `µ` matches `μ`); regex search folds Unicode case per the engine's
+  simple folding, which preserves diacritics.
 
 **Missing** (not implemented; do not send these messages expecting behaviour):
 indicator hover styles and stroke widths, annotation rendering (storage is
 engine-side), display / scroll / zoom concerns, clipboard commands, lexer
-interface (belongs to Lexilla-RS), DBCS encodings, and
+implementations (lexical analysis lives in Syntax), DBCS encodings, and
 the majority of the ~800 upstream messages.
 
 ## Design
 
-- **Message compatibility.** Message numbers are the upstream Scintilla values
-  (for example `SCI_GETTEXT = 2182`), taken from the `ScintillaMessages.h` header
-  that Notepad++ bundles. A compatibility test locks every implemented number in
-  place.
+- **Message compatibility.** Message numbers follow the widely documented
+  editing-component message interface (for example `SCI_GETTEXT = 2182`)
+  so existing host code ports without changes. A compatibility test locks
+  every implemented number in place.
 - **Safe Rust.** The workspace forbids `unsafe`. A future C-ABI adapter crate will
   isolate the unavoidable boundary code.
-- **Upstream-shaped storage.** The document keeps text bytes and style bytes in
-  parallel gap buffers with a maintained line-start index, mirroring the
-  architecture of the original component in platform-independent form.
+- **Storage.** The document keeps text bytes and style bytes in parallel
+  gap buffers with a maintained line-start index — the storage layout the
+  classic editing-component message interface is shaped around, in
+  platform-independent form.
 - **Text correctness.** Documents are UTF-8 (code page 65001). Edits are rejected
   at non-character boundaries; invalid UTF-8 is never stored or silently replaced.
   LF, CRLF, and CR line endings are preserved and convertible on request.
