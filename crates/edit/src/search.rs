@@ -5,7 +5,7 @@
 //! `SCFIND_WORD_START = 0x00100000`, `SCFIND_REGEXP = 0x00200000`,
 //! `SCFIND_POSIX = 0x00400000`, `SCFIND_CXX11REGEX = 0x00800000`).
 
-use regex::bytes::{Captures, Regex, RegexBuilder};
+use fancy_regex::{BytesMode, Captures, Regex, RegexBuilder};
 
 /// `SCFIND_*` bit values. Keep identical to the upstream header.
 pub mod find_option {
@@ -234,20 +234,21 @@ fn boundary_ok(
     true
 }
 
-/// Compiles a regex under the Scintilla flags. `POSIX` and `CXX11REGEX`
-/// select the same engine; upstream syntax differences are documented in the
-/// README. Case insensitivity is applied unless `MATCH_CASE` is set.
+/// Compiles a regex under the classic search flags. `POSIX` and
+/// `CXX11REGEX` select the same engine (the approved `fancy-regex`,
+/// supporting backreferences and look-around); syntax differences are
+/// documented in the README. Case insensitivity is applied unless
+/// `MATCH_CASE` is set. Documents are UTF-8, but the haystack is matched as
+/// bytes with Unicode-aware classes so slices never need re-validation at
+/// their edges and offsets stay byte offsets.
 pub fn compile_regex(pattern: &[u8], flags: u32) -> Result<Regex, SearchError> {
     let pattern =
         std::str::from_utf8(pattern).map_err(|_| SearchError("pattern is not UTF-8".into()))?;
-    let mut source = String::with_capacity(pattern.len() + 8);
-    if flags & find_option::MATCH_CASE == 0 {
-        source.push_str("(?i)");
-    }
-    source.push_str(pattern);
-    RegexBuilder::new(&source)
-        .size_limit(10 << 20)
-        .dfa_size_limit(10 << 20)
+    RegexBuilder::new(pattern)
+        .case_insensitive(flags & find_option::MATCH_CASE == 0)
+        .bytes_mode(BytesMode::UnicodeBytes)
+        .delegate_size_limit(10 << 20)
+        .delegate_dfa_size_limit(10 << 20)
         .build()
         .map_err(|e| SearchError(e.to_string()))
 }
@@ -270,7 +271,8 @@ pub fn find_forward(
     };
     if flags & find_option::REG_EXP != 0 {
         let re = compile_regex(needle, flags)?;
-        return Ok(re.find(region).map(|m| {
+        let found = re.find(region).map_err(|e| SearchError(e.to_string()))?;
+        return Ok(found.map(|m| {
             map(Match {
                 start: m.start(),
                 end: m.end(),
@@ -300,15 +302,23 @@ pub fn find_backward(
     flags: u32,
     word_chars: &[bool; 256],
 ) -> Result<Option<Match>, SearchError> {
-    if to == 0 || needle.len() > to {
+    if to == 0 {
         return Ok(None);
     }
     if flags & find_option::REG_EXP != 0 {
         let re = compile_regex(needle, flags)?;
-        return Ok(re.find_iter(&hay[..to]).last().map(|m| Match {
+        let found = re
+            .find_iter(&hay[..to])
+            .last()
+            .transpose()
+            .map_err(|e| SearchError(e.to_string()))?;
+        return Ok(found.map(|m| Match {
             start: m.start(),
             end: m.end(),
         }));
+    }
+    if needle.len() > to {
+        return Ok(None);
     }
     let match_case = flags & find_option::MATCH_CASE != 0;
     let boundary_flags = flags & (find_option::WHOLE_WORD | find_option::WORD_START);
@@ -362,7 +372,7 @@ pub fn expand_replacement(template: &[u8], captures: &[Option<Vec<u8>>]) -> Vec<
 
 /// Extracts the capture groups of `caps` into the owned form used by
 /// [`expand_replacement`].
-pub fn owned_captures(caps: &Captures<'_>) -> Vec<Option<Vec<u8>>> {
+pub fn owned_captures(caps: &Captures<'_, [u8]>) -> Vec<Option<Vec<u8>>> {
     caps.iter()
         .map(|c| c.map(|c| c.as_bytes().to_vec()))
         .collect()
@@ -460,11 +470,109 @@ mod tests {
     fn replacement_expansion() {
         let re = compile_regex(b"(\\w+)@(\\w+)", 0).unwrap();
         let hay = b"user@host";
-        let caps = re.captures(hay).expect("match");
+        let caps = re
+            .captures(hay.as_slice())
+            .expect("search executed")
+            .expect("match");
         let caps = owned_captures(&caps);
         assert_eq!(expand_replacement(b"\\2:\\1", &caps), b"host:user");
         assert_eq!(expand_replacement(b"\\0", &caps), b"user@host");
         assert_eq!(expand_replacement(b"a\\b", &caps), b"ab");
         assert_eq!(expand_replacement(b"\\9", &caps), b"");
+    }
+
+    #[test]
+    fn regex_backreference() {
+        let hay = b"hey hey you";
+        let wc = default_word_chars();
+        let m = find_forward(hay, 0, b"(\\w+) \\1", find_option::REG_EXP, &wc)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (m.start, m.end),
+            (0, 7),
+            "backreference matches the doubled word"
+        );
+        // From offset 5 the next hit is "y y" inside "hey you": a
+        // backreference repeats the captured text; word boundaries are
+        // not implied.
+        let m = find_forward(hay, 5, b"(\\w+) \\1", find_option::REG_EXP, &wc)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (m.start, m.end),
+            (6, 9),
+            "backreference matches the literal repeat inside the next word"
+        );
+        // From past that match only "you" remains; no repeated pair exists.
+        assert!(
+            find_forward(hay, 9, b"(\\w+) \\1", find_option::REG_EXP, &wc)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn regex_backreference_backward() {
+        let hay = b"ab ab cd cd";
+        let wc = default_word_chars();
+        let m = find_backward(hay, hay.len(), b"(\\w+) \\1", find_option::REG_EXP, &wc)
+            .unwrap()
+            .unwrap();
+        assert_eq!((m.start, m.end), (6, 11), "backward regex honours backrefs");
+        // A regex match may be shorter than the pattern; the literal
+        // too-long-needle guard must not reject the regex path.
+        let m = find_backward(b"ab ab", 5, b"(\\w+) \\1", find_option::REG_EXP, &wc)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (m.start, m.end),
+            (0, 5),
+            "regex shorter than its pattern still matches"
+        );
+    }
+
+    #[test]
+    fn regex_lookahead() {
+        let hay = b"foo bar foobar";
+        let wc = default_word_chars();
+        // "foo" followed by "bar" — lookahead consumes nothing.
+        let m = find_forward(hay, 0, b"foo(?=bar)", find_option::REG_EXP, &wc)
+            .unwrap()
+            .unwrap();
+        assert_eq!((m.start, m.end), (8, 11));
+    }
+
+    #[test]
+    fn regex_unicode_case_fold() {
+        // 'É' (C3 89) folds to 'é' (C3 A9): the engine folds Unicode
+        // case, keeping the diacritic (simple case folding, as
+        // user-visible search expects).
+        let hay = b"\xC3\x89clair"; // Éclair
+        let wc = default_word_chars();
+        let m = find_forward(hay, 0, b"\xC3\xA9clair", find_option::REG_EXP, &wc)
+            .unwrap()
+            .unwrap();
+        assert_eq!((m.start, m.end), (0, 7), "é matches É case-insensitively");
+        let m = find_forward(
+            hay,
+            0,
+            b"\xC3\xA9clair",
+            find_option::REG_EXP | find_option::MATCH_CASE,
+            &wc,
+        )
+        .unwrap();
+        assert!(m.is_none(), "MATCH_CASE keeps É distinct from é");
+    }
+
+    #[test]
+    fn regex_rejects_invalid_patterns() {
+        let hay = b"text";
+        let wc = default_word_chars();
+        // Unbalanced group and trailing backslash fail to compile.
+        assert!(find_forward(hay, 0, b"(", find_option::REG_EXP, &wc).is_err());
+        assert!(find_forward(hay, 0, b"a\\", find_option::REG_EXP, &wc).is_err());
+        // A pattern that is not valid UTF-8 is rejected, not silently coerced.
+        assert!(find_forward(hay, 0, b"\xFF", find_option::REG_EXP, &wc).is_err());
     }
 }

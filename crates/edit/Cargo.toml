@@ -10,7 +10,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
-regex = "1"
+fancy-regex = "0.22"
 thiserror = "2"
 
 [lints]

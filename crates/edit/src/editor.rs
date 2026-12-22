@@ -2310,8 +2310,8 @@ impl Editor {
                         Ok(re) => re,
                         Err(_) => return -1,
                     };
-                    match re.captures(&region) {
-                        Some(caps) => {
+                    match re.captures(region.as_slice()) {
+                        Ok(Some(caps)) => {
                             let m = caps.get(0).expect("group 0 exists");
                             let abs = (start + m.start(), start + m.end());
                             self.last_captures = Some(owned_captures(&caps));
@@ -2319,7 +2319,7 @@ impl Editor {
                             self.target_end = abs.1;
                             abs.0 as isize
                         }
-                        None => -1,
+                        _ => -1,
                     }
                 } else {
                     let word_chars = self.word_chars();

@@ -28,7 +28,7 @@ cargo test --workspace --all-targets
 ```
 
 Keep `Cargo.lock` committed so local and CI builds resolve the same dependency
-graph. The dependency set is intentionally small (`regex`, `thiserror`); do not
+graph. The dependency set is intentionally small (`fancy-regex`, `thiserror`); do not
 add dependencies without a concrete requirement recorded in `AGENTS.md`.
 
 ## Case-conversion tables
