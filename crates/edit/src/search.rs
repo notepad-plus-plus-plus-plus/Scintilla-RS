@@ -90,61 +90,149 @@ fn find_literal(hay: &[u8], needle: &[u8], match_case: bool) -> Option<usize> {
         }
         return None;
     }
-    // Unicode path: fold one character at a time over the hay,
-    // keeping the source offset of every folded byte. The needle is
-    // folded whole (its folded form is what the hay must contain).
+    // Unicode path: incremental fold-match. The needle is folded whole;
+    // the haystack is folded one character at a time on demand and
+    // compared against the folded needle directly, with no
+    // whole-document materialization. A match may begin at any folded byte
+    // of a character's fold (the folded byte stream is what the needle
+    // matches against), and every folded byte of one character maps back
+    // to that character's start offset, which is the reported position.
     let folded_needle = crate::charcase::convert(needle, crate::charcase::CaseConversion::Fold);
     if folded_needle.is_empty() {
         return None;
     }
-    let mut folded_hay = Vec::with_capacity(hay.len());
-    let mut offsets = Vec::with_capacity(hay.len());
+    let first = folded_needle[0];
+    let mut buf = FoldBuf([0u8; FOLD_BUF_LEN]);
     let mut i = 0;
     while i < hay.len() {
-        // Fold the character starting at i (or the single byte when it
-        // has no mapping).
-        let mut j = i;
-        let mut advanced = false;
-        for &(orig, fold, _, _) in crate::casetables::COMPLEX {
-            if hay[i..].starts_with(orig) {
-                folded_hay.extend_from_slice(fold);
-                for _ in 0..fold.len() {
-                    offsets.push(i);
-                }
-                j = i + orig.len();
-                advanced = true;
-                break;
+        let (flen, consumed) = fold_char_at(hay, i, hay.len(), &mut buf);
+        let cand = FoldCandidate {
+            hay,
+            i,
+            consumed,
+            flen,
+            buf: &buf,
+        };
+        for (fo, &b) in buf.0[..flen].iter().enumerate() {
+            if b == first && fold_matches_from(&cand, fo, &folded_needle, hay.len()) {
+                return Some(i);
             }
         }
-        if !advanced {
-            let (cp, len) = match decode_seq(hay, i) {
-                Some(pair) => pair,
-                None => (hay[i] as u32, 1),
-            };
-            match crate::charcase::fold_codepoint(cp) {
-                Some(mapped) => {
-                    encode_cp(mapped, &mut folded_hay);
-                    for _ in 0..encoded_len(mapped) {
-                        offsets.push(i);
-                    }
-                }
-                None => {
-                    folded_hay.extend_from_slice(&hay[i..i + len]);
-                    for _ in 0..len {
-                        offsets.push(i);
-                    }
-                }
-            }
-            j = i + len;
-        }
-        i = j;
+        i += consumed;
     }
-    // Byte search over the folded pair; map the match start back
-    // through the offset table.
-    folded_hay
-        .windows(folded_needle.len())
-        .position(|w| w == folded_needle)
-        .and_then(|pos| offsets.get(pos).copied())
+    None
+}
+
+/// Scratch size for one character's case fold. The longest supported fold
+/// is a few bytes (complex-table folds are at most 4; a symmetric fold maps
+/// to one code point, at most 4 UTF-8 bytes).
+const FOLD_BUF_LEN: usize = 24;
+
+/// One character's fold buffer.
+struct FoldBuf([u8; FOLD_BUF_LEN]);
+
+/// Folds the character starting at `i` into `buf`, returning
+/// `(folded_byte_count, source_bytes_consumed)`. This is exactly the
+/// per-character step the materializing implementation performed: the
+/// complex-table scan keeps its table order and its first-match-wins rule,
+/// entries with an empty fold consume their original bytes and emit
+/// nothing, undecodable lead bytes fall back to a single raw byte, and a
+/// code point without a fold mapping copies its raw sequence.
+fn fold_char_at(hay: &[u8], i: usize, end: usize, buf: &mut FoldBuf) -> (usize, usize) {
+    debug_assert!(i < end);
+    // The region ends at `end`: a character crossing it folds as its
+    // truncated prefix exactly like the previous implementation, which
+    // folded the sliced search region.
+    let region = &hay[i..end];
+    let b0 = region[0];
+    // ASCII fast path: every complex-table original begins with a
+    // multibyte lead, so ASCII never matches it; its fold is the
+    // one-byte lowercase.
+    if b0 < 0x80 {
+        buf.0[0] = b0.to_ascii_lowercase();
+        return (1, 1);
+    }
+    for &(orig, fold, _, _) in crate::casetables::COMPLEX {
+        if region.starts_with(orig) {
+            buf.0[..fold.len()].copy_from_slice(fold);
+            return (fold.len(), orig.len());
+        }
+    }
+    let (cp, len) = match decode_seq(region, 0) {
+        Some(pair) => pair,
+        None => (region[0] as u32, 1),
+    };
+    match crate::charcase::fold_codepoint(cp) {
+        Some(mapped) => {
+            let mut n = 0;
+            encode_cp_into(mapped, &mut buf.0, &mut n);
+            (n, len)
+        }
+        None => {
+            let n = len.min(FOLD_BUF_LEN);
+            buf.0[..n].copy_from_slice(&region[..n]);
+            (n, len)
+        }
+    }
+}
+
+/// A candidate character the fold-match is anchored at.
+struct FoldCandidate<'a> {
+    hay: &'a [u8],
+    /// Source offset of the character.
+    i: usize,
+    /// Bytes the character consumed in the source.
+    consumed: usize,
+    /// Folded byte count of the character.
+    flen: usize,
+    /// The character's fold bytes (`buf.0[0..flen]`).
+    buf: &'a FoldBuf,
+}
+
+/// Does the folded needle match the folded byte stream starting at folded
+/// offset `fo` inside the candidate's fold? The remainder continues with
+/// the folds of the following characters, bounded at `end` (the search
+/// region's end).
+fn fold_matches_from(
+    cand: &FoldCandidate<'_>,
+    fo: usize,
+    folded_needle: &[u8],
+    end: usize,
+) -> bool {
+    let mut n = 0; // folded-needle index
+    let mut k = fo; // position inside the candidate's fold
+    while k < cand.flen && n < folded_needle.len() {
+        if folded_needle.get(n) != Some(&cand.buf.0[k]) {
+            return false;
+        }
+        n += 1;
+        k += 1;
+    }
+    if n == folded_needle.len() {
+        // The match window ends inside this character's fold; the rest of
+        // the fold lies after the window and never participates.
+        return true;
+    }
+    let mut j = cand.i + cand.consumed;
+    let mut next = FoldBuf([0u8; FOLD_BUF_LEN]);
+    loop {
+        if j >= end {
+            return false;
+        }
+        let (f2, c2) = fold_char_at(cand.hay, j, end, &mut next);
+        let mut k = 0;
+        while k < f2 && n < folded_needle.len() {
+            if folded_needle.get(n) != Some(&next.0[k]) {
+                return false;
+            }
+            n += 1;
+            k += 1;
+        }
+        if n == folded_needle.len() {
+            return true;
+        }
+        j += c2;
+    }
 }
 
 /// Decodes one UTF-8 sequence (upstream `UnicodeFromUTF8`); leads that
@@ -182,32 +270,26 @@ fn decode_seq(bytes: &[u8], i: usize) -> Option<(u32, usize)> {
     }
 }
 
-/// Encodes a code point as UTF-8.
-fn encode_cp(cp: u32, out: &mut Vec<u8>) {
+/// Encodes a code point as UTF-8 into `buf` starting at index `n`.
+fn encode_cp_into(cp: u32, buf: &mut [u8], n: &mut usize) {
     if cp < 0x80 {
-        out.push(cp as u8);
+        buf[*n] = cp as u8;
+        *n += 1;
     } else if cp < 0x800 {
-        out.push(0xC0 | (cp >> 6) as u8);
-        out.push(0x80 | (cp & 0x3F) as u8);
+        buf[*n] = 0xC0 | (cp >> 6) as u8;
+        buf[*n + 1] = 0x80 | (cp & 0x3F) as u8;
+        *n += 2;
     } else if cp < 0x10000 {
-        out.push(0xE0 | (cp >> 12) as u8);
-        out.push(0x80 | ((cp >> 6) & 0x3F) as u8);
-        out.push(0x80 | (cp & 0x3F) as u8);
+        buf[*n] = 0xE0 | (cp >> 12) as u8;
+        buf[*n + 1] = 0x80 | ((cp >> 6) & 0x3F) as u8;
+        buf[*n + 2] = 0x80 | (cp & 0x3F) as u8;
+        *n += 3;
     } else {
-        out.push(0xF0 | (cp >> 18) as u8);
-        out.push(0x80 | ((cp >> 12) & 0x3F) as u8);
-        out.push(0x80 | ((cp >> 6) & 0x3F) as u8);
-        out.push(0x80 | (cp & 0x3F) as u8);
-    }
-}
-
-/// UTF-8 length of an encoded code point.
-fn encoded_len(cp: u32) -> usize {
-    match cp {
-        0..=0x7F => 1,
-        0x80..=0x7FF => 2,
-        0x800..=0xFFFF => 3,
-        _ => 4,
+        buf[*n] = 0xF0 | (cp >> 18) as u8;
+        buf[*n + 1] = 0x80 | ((cp >> 12) & 0x3F) as u8;
+        buf[*n + 2] = 0x80 | ((cp >> 6) & 0x3F) as u8;
+        buf[*n + 3] = 0x80 | (cp & 0x3F) as u8;
+        *n += 4;
     }
 }
 
@@ -290,11 +372,27 @@ pub fn find_forward(
             return Ok(Some(map(Match { start, end })));
         }
         cursor = start + 1;
+        // An empty needle with boundary flags walks one position per
+        // rejection; without this bound the walk runs past the region end
+        // and panics on the next slice (a crash reachable from
+        // SearchNext with an empty pattern and whole-word flags).
+        if cursor > region.len() {
+            return Ok(None);
+        }
     }
     Ok(None)
 }
 
 /// Finds the last match of `needle` in `hay[..to]`, used by `SearchPrev`.
+///
+/// Structure matches the previous implementation exactly — successive
+/// forward searches from a cursor that advances one byte past each found
+/// match's start, because the Unicode fold stream is segmented from the
+/// cursor and a different starting byte can re-align sequences near the
+/// region boundary. What changed is the per-pass cost: each pass folds
+/// only up to the first match (the previous implementation materialized
+/// and folded the entire remaining region before searching it), so the
+/// whole loop is linear in the region size and allocates nothing.
 pub fn find_backward(
     hay: &[u8],
     to: usize,
@@ -323,15 +421,28 @@ pub fn find_backward(
     let match_case = flags & find_option::MATCH_CASE != 0;
     let boundary_flags = flags & (find_option::WHOLE_WORD | find_option::WORD_START);
     let word_start_only = boundary_flags == find_option::WORD_START;
+    let accepts = |start: usize, end: usize| {
+        boundary_flags == 0 || boundary_ok(hay, start, end, word_chars, word_start_only)
+    };
+    if needle.is_empty() {
+        // The empty needle matches at every position 0..=to; the rightmost
+        // boundary-accepted one wins.
+        for p in (0..=to).rev() {
+            if accepts(p, p) {
+                return Ok(Some(Match { start: p, end: p }));
+            }
+        }
+        return Ok(None);
+    }
     let mut cursor = 0usize;
     let mut best: Option<Match> = None;
-    while cursor <= to.saturating_sub(needle.len()) {
+    while cursor <= to - needle.len() {
         let Some(offset) = find_literal(&hay[cursor..to], needle, match_case) else {
             break;
         };
         let start = cursor + offset;
         let end = start + needle.len();
-        if boundary_flags == 0 || boundary_ok(hay, start, end, word_chars, word_start_only) {
+        if accepts(start, end) {
             best = Some(Match { start, end });
         }
         cursor = start + 1;

@@ -71,6 +71,13 @@ values follow):
   `SCI_TARGETWHOLEDOCUMENT`, custom word characters. Regex search runs on
   the approved `fancy-regex` engine, so backreferences and look-around
   work; case-insensitive search folds full Unicode case (literal and regex).
+  Search is incremental: case-insensitive matching folds one character at a
+  time against the folded needle (no folded copy of the document is ever
+  materialized), forward searches stop at the first match, and backward
+  search stays linear in the region size. A benchmark harness
+  (`crates/edit/benches/`, `cargo bench`) measures the large-document
+  scenarios; an equivalence suite compares the rewritten paths against
+  the previous algorithms across a randomized corpus.
 - Document state: read-only, EOL mode, UTF-8 code page, tab width.
 - Indicators: run-based decorations per indicator id (upstream
   `Decoration` / `RunStyles` semantics — trimmed `FillRange` results,
@@ -758,11 +765,14 @@ values follow):
   `µ` matches `μ`); regex search folds Unicode case per the engine's
   simple folding, which preserves diacritics.
 
-**Missing** (not implemented; do not send these messages expecting behaviour):
-indicator hover styles and stroke widths, annotation rendering (storage is
-engine-side), display / scroll / zoom concerns, clipboard commands, lexer
-implementations (lexical analysis lives in Syntax), DBCS encodings, and
-the majority of the ~800 upstream messages.
+**Not present here** (either host/frontend work by design, or genuinely
+unimplemented): rendering, scrolling, and display (the engine stores view
+state such as zoom level and scroll width but draws nothing — annotation,
+indicator, and margin drawing belong to the host), lexer implementations
+(lexical analysis lives in Syntax), and legacy DBCS code pages (documents
+are UTF-8; convert legacy encodings before loading, see EncodeDetect). The
+message surface beyond the inventory above holds storage or stub arms —
+do not send undocumented messages expecting behaviour.
 
 ## Design
 
