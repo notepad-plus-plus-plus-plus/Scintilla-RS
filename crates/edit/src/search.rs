@@ -7,6 +7,11 @@
 
 use fancy_regex::{BytesMode, Captures, Regex, RegexBuilder};
 
+// The engine's search API is built on the approved first-party regex
+// engine; re-exporting the compiled-expression type keeps the API's own
+// return values nameable by consumers without a direct dependency.
+pub use fancy_regex::Regex as EngineRegex;
+
 /// `SCFIND_*` bit values. Keep identical to the upstream header.
 pub mod find_option {
     pub const NONE: u32 = 0x0;
