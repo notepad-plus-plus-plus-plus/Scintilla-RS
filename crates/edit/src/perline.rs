@@ -267,6 +267,16 @@ impl FoldLevels {
             .unwrap_or(FOLD_LEVEL_BASE)
     }
 
+    /// Whether any per-line fold level is allocated at all.
+    ///
+    /// A document that never styled or folded carries no level array, so
+    /// no line can be a fold header and no fold parent can exist; callers
+    /// use this to skip fold searches that would otherwise walk the whole
+    /// document for nothing.
+    pub fn is_tracked(&self) -> bool {
+        self.levels.is_some()
+    }
+
     /// Line-index maintenance: inserted lines inherit the level of the line
     /// they were split from (upstream `InsertLines`).
     pub fn insert_lines(&mut self, at_line: usize, count: usize, inherit_from: usize) {

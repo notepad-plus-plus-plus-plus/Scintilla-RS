@@ -77,3 +77,22 @@ fn wrap_count_headless() {
     assert_eq!(send(&mut ed, 2235, 0, 0), 1, "no wrap layout: one segment");
     assert_eq!(send(&mut ed, 2235, 4, 0), 1);
 }
+
+#[test]
+fn bulk_insert_into_an_unfolded_document_needs_no_shown() {
+    use notepadrust_edit::Document as EngineDocument;
+
+    // A fresh document has no fold levels allocated and no hidden lines, so
+    // a bulk multi-line insert must skip the per-line visibility walk: no
+    // NeedShown events can exist, and the load path stays linear.
+    let mut document = EngineDocument::new();
+    document.set_undo_collection(false);
+    let text = "line\n".repeat(20_000);
+    document
+        .insert_bytes(0, text.as_bytes())
+        .expect("valid UTF-8");
+    assert_eq!(document.line_count(), 20_001);
+    assert!(document.take_need_shown().is_empty());
+    // The fast path answers visibility without fold state.
+    assert!(document.line_visible(19_999));
+}

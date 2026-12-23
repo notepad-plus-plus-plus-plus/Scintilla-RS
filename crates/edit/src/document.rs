@@ -727,15 +727,20 @@ impl Document {
             bytes,
         ));
         // Upstream `NotifyNeedShown`: an edit touching hidden lines asks the
-        // container to reveal them.
-        let end = pos + bytes.len();
-        let first_line = self.line_from_position(pos);
-        let last_line = self.line_from_position(end.min(self.len()));
-        let hidden: Vec<usize> = (first_line..=last_line)
-            .filter(|line| !self.line_visible(*line))
-            .collect();
-        if let Some(first) = hidden.first() {
-            self.pending_need_shown.push((*first, hidden.len()));
+        // container to reveal them. Without allocated fold levels or
+        // explicitly hidden lines nothing can be hidden, so the per-line
+        // visibility scan is skipped — a bulk insert into a document that
+        // never folded must not walk its lines.
+        if self.fold_levels.is_tracked() || !self.hidden_lines.is_empty() {
+            let end = pos + bytes.len();
+            let first_line = self.line_from_position(pos);
+            let last_line = self.line_from_position(end.min(self.len()));
+            let hidden: Vec<usize> = (first_line..=last_line)
+                .filter(|line| !self.line_visible(*line))
+                .collect();
+            if let Some(first) = hidden.first() {
+                self.pending_need_shown.push((*first, hidden.len()));
+            }
         }
     }
 
@@ -2469,6 +2474,12 @@ impl Document {
     pub fn line_visible(&self, line: usize) -> bool {
         if self.hidden_lines.contains(&line) {
             return false;
+        }
+        // Without allocated fold levels no line is a header, so no fold
+        // parent can exist and the walk below cannot find one; skipping it
+        // keeps visibility O(log n) for documents that never folded.
+        if !self.fold_levels.is_tracked() {
+            return true;
         }
         let mut current = line;
         loop {
