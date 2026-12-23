@@ -314,6 +314,31 @@ impl LexState {
         }
     }
 
+    /// Upstream `LexState::PropSet`: forwards a property value to the
+    /// attached instance and returns the first position at which the
+    /// document's styling becomes invalid, or -1 without an instance
+    /// or when the property is not supported. The caller is expected
+    /// to mark the document modified from that position (upstream
+    /// does `pdoc->ModifiedAt(firstModification)`); the engine's
+    /// property bag (`set_prop`) is the container-lexing path and is
+    /// unaffected.
+    pub fn property_set(&mut self, key: &str, value: &str) -> isize {
+        match self.instance.as_mut() {
+            Some(instance) => instance.property_set(key, value),
+            None => -1,
+        }
+    }
+
+    /// Upstream `LexState::PropGet`: the instance's last value for
+    /// the property ("" when unknown or never set; upstream never
+    /// returns null).
+    pub fn property_get(&self, key: &str) -> String {
+        match &self.instance {
+            Some(instance) => instance.property_get(key),
+            None => String::new(),
+        }
+    }
+
     /// Upstream `LexState::DescribeWordListSets`.
     pub fn describe_word_list_sets(&self) -> String {
         match &self.instance {

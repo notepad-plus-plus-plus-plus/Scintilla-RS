@@ -3563,6 +3563,11 @@ impl Editor {
             }
             SetProperty => {
                 // Key and value arrive NUL-separated in the input buffer.
+                // Upstream `LexState::PropSet` forwards the value to the
+                // attached instance and marks the document modified from
+                // the first styling-invalid position the instance
+                // reports; the engine's property bag is the
+                // container-lexing path and keeps receiving the value.
                 let raw = io.input;
                 if let Some(pos) = raw.iter().position(|&b| b == 0) {
                     let (key, rest) = raw.split_at(pos);
@@ -3570,32 +3575,60 @@ impl Editor {
                     if value.last() == Some(&0) {
                         value = &value[..value.len() - 1];
                     }
-                    self.lex_state.set_prop(
-                        &String::from_utf8_lossy(key),
-                        &String::from_utf8_lossy(value),
-                    );
+                    let key = String::from_utf8_lossy(key).into_owned();
+                    let value = String::from_utf8_lossy(value).into_owned();
+                    self.lex_state.set_prop(&key, &value);
+                    let first_modification = self.lex_state.property_set(&key, &value);
+                    if first_modification >= 0 {
+                        self.doc
+                            .modified_at(usize::try_from(first_modification).unwrap_or(0));
+                    }
                 }
                 0
             }
             SetKeyWords => {
                 // Upstream stores the list in `LexState` and notifies
                 // the instance (`WordListSet`), which returns the first
-                // styling-invalid position.
+                // styling-invalid position; upstream then marks the
+                // document modified from there
+                // (`pdoc->ModifiedAt`).
                 let words = nul_terminated_input(io);
                 let text = String::from_utf8_lossy(words).into_owned();
-                let _ = self.lex_state.word_list_set(wparam, &text);
+                let first_modification = self.lex_state.word_list_set(wparam, &text);
+                if first_modification >= 0 {
+                    self.doc
+                        .modified_at(usize::try_from(first_modification).unwrap_or(0));
+                }
                 self.lex_state.set_keywords(wparam, &text);
                 0
             }
             GetProperty | GetPropertyExpanded => {
+                // Upstream `LexState::PropGet` asks the attached
+                // instance; the engine's property bag serves the
+                // container path (no instance, or a property set
+                // before the instance was attached).
                 let key = nul_terminated_input(io);
-                let value = self.lex_state.prop(&String::from_utf8_lossy(key));
+                let key = String::from_utf8_lossy(key).into_owned();
+                let mut value = self.lex_state.property_get(&key);
+                if value.is_empty() {
+                    value = self.lex_state.prop(&key).to_owned();
+                }
                 io.write_output(value.as_bytes()) as isize
             }
             GetPropertyInt => {
+                // Instance value first (upstream `PropGetInt`), then the
+                // engine's property bag (the container path), then the
+                // default in `lparam`.
                 let key = nul_terminated_input(io);
-                self.lex_state
-                    .prop_int(&String::from_utf8_lossy(key), lparam as i32) as isize
+                let key = String::from_utf8_lossy(key).into_owned();
+                let instance_value = self.lex_state.property_get(&key);
+                let bag_value = self.lex_state.prop(&key);
+                let parsed = instance_value
+                    .trim()
+                    .parse::<i32>()
+                    .ok()
+                    .or_else(|| bag_value.trim().parse::<i32>().ok());
+                parsed.unwrap_or(lparam as i32) as isize
             }
             GetLexerLanguage => io.write_output(self.lex_state.lexer_name().as_bytes()) as isize,
 

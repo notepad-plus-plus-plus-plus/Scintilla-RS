@@ -14,9 +14,10 @@ use crate::document::Document;
 /// attached.
 pub trait LexerInstance {
     /// Upstream `ILexer5::Version`: the interface ABI number the
-    /// instance was built against (lvRelease5 = 2).
+    /// instance was built against (`lvRelease5 = 3`, per the
+    /// reference `ILexer.h`: `lvRelease4 = 2, lvRelease5 = 3`).
     fn version(&self) -> i32 {
-        2
+        3
     }
 
     /// Upstream `GetName`: the lexer's language name (matches the
@@ -68,6 +69,24 @@ pub trait LexerInstance {
 
     /// Upstream `DescribeProperty`.
     fn describe_property(&self, _name: &str) -> String {
+        String::new()
+    }
+
+    /// Upstream `PropertySet(key, value)`: installs a property value in
+    /// the instance. Returns the first position at which the
+    /// document's styling becomes invalid (`0` restyles everything),
+    /// or `-1` when the property is not supported by the instance
+    /// (the upstream Lexilla lexers return -1 for unknown names; the
+    /// PropSet-based ones return 0 whenever the stored value
+    /// actually changed).
+    fn property_set(&mut self, _key: &str, _value: &str) -> isize {
+        -1
+    }
+
+    /// Upstream `PropertyGet(key)`: the last value set for the
+    /// property, or `""` when the name is unknown or was never set
+    /// (upstream never returns null).
+    fn property_get(&self, _key: &str) -> String {
         String::new()
     }
 
