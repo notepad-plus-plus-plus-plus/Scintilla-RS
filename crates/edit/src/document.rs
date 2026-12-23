@@ -1024,6 +1024,16 @@ impl Document {
         self.end_styled
     }
 
+    /// Marks the document modified at `pos` (upstream
+    /// `Document::ModifiedAt`): the styled-to position moves back to
+    /// `pos` so styling restarts from there. Lexers return the first
+    /// position their styling becomes invalid from
+    /// (`WordListSet`/`PropertySet`); upstream `LexState` feeds that
+    /// value to this method.
+    pub fn modified_at(&mut self, pos: usize) {
+        self.end_styled = self.end_styled.min(pos);
+    }
+
     // ------------------------------------------------------------------
     // Undo
     // ------------------------------------------------------------------
