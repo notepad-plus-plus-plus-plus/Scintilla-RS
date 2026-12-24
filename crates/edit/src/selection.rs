@@ -58,31 +58,35 @@ impl SelectionRange {
         self.caret = 0;
     }
 
-    /// Upstream `MoveForInsertDelete`: the start side moves at the insertion
-    /// point, the end side does not; a position inside a deletion clamps to
-    /// the deletion start.
+    /// Upstream `MoveForInsertDelete`: each end's `moveForEqual` flag is
+    /// true only when that end is strictly the selection start, so an
+    /// insertion at the start of a selection moves both ends and an
+    /// insertion at a collapsed range moves neither; a position inside a
+    /// deletion clamps to the deletion start.
     pub fn move_for_insert_delete(&mut self, insertion: bool, start_change: usize, length: usize) {
-        let (start_side, end_side, vs_start_side, vs_end_side) = if self.caret < self.anchor {
-            (
-                &mut self.caret,
-                &mut self.anchor,
-                &mut self.vs_caret,
-                &mut self.vs_anchor,
-            )
-        } else {
-            (
-                &mut self.anchor,
-                &mut self.caret,
-                &mut self.vs_anchor,
-                &mut self.vs_caret,
-            )
-        };
-        move_position(start_side, insertion, start_change, length, true);
-        move_position(end_side, insertion, start_change, length, false);
+        // Upstream `SelectionRange::MoveForInsertDelete`: the flags are
+        // computed per end from strict comparisons, so a tie (a collapsed
+        // range) moves neither end.
+        let caret_is_start = self.caret < self.anchor;
+        let anchor_is_start = self.anchor < self.caret;
+        move_position(
+            &mut self.caret,
+            insertion,
+            start_change,
+            length,
+            caret_is_start,
+        );
+        move_position(
+            &mut self.anchor,
+            insertion,
+            start_change,
+            length,
+            anchor_is_start,
+        );
         // Virtual space rides along with its position; an edit clears it.
         if insertion {
-            *vs_start_side = 0;
-            *vs_end_side = 0;
+            self.vs_caret = 0;
+            self.vs_anchor = 0;
         }
     }
 }
@@ -615,6 +619,38 @@ mod tests {
         sel2.set_selection(4, 8);
         sel2.move_positions(true, 4, 2);
         assert_eq!(sel2.range_main(), SelectionRange::new(6, 10));
+    }
+
+    #[test]
+    fn insert_at_a_collapsed_range_moves_neither_end() {
+        // Upstream `SelectionRange::MoveForInsertDelete`: both
+        // `moveForEqual` flags are false on a tie, so an insertion at a
+        // collapsed range's position moves neither end.
+        let mut sel = Selection::new();
+        sel.set_selection(4, 4);
+        sel.move_positions(true, 4, 2);
+        assert_eq!(sel.range_main(), SelectionRange::new(4, 4));
+        // And when the collapsed range sits after the insertion point it
+        // shifts whole.
+        let mut sel2 = Selection::new();
+        sel2.set_selection(8, 8);
+        sel2.move_positions(true, 4, 2);
+        assert_eq!(sel2.range_main(), SelectionRange::new(10, 10));
+    }
+
+    #[test]
+    fn equal_length_replacement_collapses_the_selection_to_the_target_start() {
+        // The conformance scenario: a selection 0..5, then the target
+        // replace 0..5 with the same-length text. The deletion clamps the
+        // caret to the deletion start and the insertion at that position
+        // moves neither end — the selection collapses (upstream behavior;
+        // the caret is placed explicitly only by SCI_REPLACESEL).
+        let mut sel = Selection::new();
+        sel.set_selection(0, 5);
+        sel.move_positions(false, 0, 5);
+        assert_eq!(sel.range_main(), SelectionRange::new(0, 0));
+        sel.move_positions(true, 0, 5);
+        assert_eq!(sel.range_main(), SelectionRange::new(0, 0));
     }
 
     #[test]

@@ -251,6 +251,31 @@ fn target_and_search_in_target_messages() {
 }
 
 #[test]
+fn target_replace_collapses_the_selection_like_upstream() {
+    // The plugin conformance scenario: select 0..5, then replace the
+    // target 0..5 with the same-length text. Upstream moves the
+    // selection only through `MoveForInsertDelete` (no explicit
+    // placement like `SCI_REPLACESEL`), so the selection collapses to
+    // the target start instead of moving to the replacement end.
+    let mut ed = Editor::new();
+    send_text(&mut ed, 2181, 0, 0, b"hello world\0");
+    send(&mut ed, 2160, 0, 5); // SetSel: anchor 0, caret 5.
+    assert_eq!(send(&mut ed, 2008, 0, 0), 5, "caret before the replace");
+    send(&mut ed, 2190, 0, 0); // SetTargetStart
+    send(&mut ed, 2192, 5, 0); // SetTargetEnd
+    assert_eq!(send_text(&mut ed, 2194, usize::MAX, 0, b"HELLO\0"), 5);
+    let mut out = [0u8; 32];
+    let (_, bytes) = send_query(&mut ed, 2182, 32, 0, &mut out);
+    assert_eq!(bytes, b"HELLO world");
+    assert_eq!(
+        send(&mut ed, 2008, 0, 0),
+        0,
+        "the selection collapsed to the target start"
+    );
+    assert_eq!(send(&mut ed, 2009, 0, 0), 0, "anchor collapsed with it");
+}
+
+#[test]
 fn regex_replace_target_re_expands_groups() {
     let mut ed = Editor::new();
     send_text(&mut ed, 2181, 0, 0, b"user@host other@place\0");
